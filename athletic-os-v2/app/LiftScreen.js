@@ -7,6 +7,7 @@ import { PostLiftRecovery, SPORT_LIBRARY, getWarmupType } from './MoveScreen'
 import { Button, IconButton, Card, Chip, ChipRow, Section, Row, Field, TextInput, Skeleton, Disclosure, ScreenHeader, NumberStepper, Icon, HaleMark } from './ui'
 import { Sheet, ConfirmSheet } from './ui/Sheet'
 import { ExerciseList } from './ui/Routine'
+import ImportProgram from './ImportProgram'
 
 function buildNutritionNudge(profile, workoutType) {
   if (!profile?.goal) return ''
@@ -686,6 +687,19 @@ function InlineSetRow({ setNum, initial, lastSet, prevSet, isCurrent, onSave, on
 // Same curated routines as the Home warmup flow: instant, no AI call.
 function WarmupSuggestion({ workout }) {
   const [open, setOpen] = useState(false)
+  // A program's own warm-up (from an import) wins over the generic routine
+  if (workout.warmup) {
+    const lines = String(workout.warmup).split('\n').filter(Boolean)
+    return (
+      <Card flat tone="muted" style={{ padding:'4px 16px' }}>
+        <Disclosure open={open} onToggle={() => setOpen(v => !v)}>
+          <span className="t-callout" style={{ fontWeight:600 }}>Warmup</span>
+          <span className="t-footnote c-2" style={{ display:'block', fontWeight:400 }}>From your program</span>
+        </Disclosure>
+        {open && <div style={{ paddingBottom:12, ...stack(6) }}>{lines.map((l, i) => <p key={i} className="t-subhead">{l}</p>)}</div>}
+      </Card>
+    )
+  }
   const warmupType = getWarmupType(workout.name)
   const routine = SPORT_LIBRARY.Lifting[`${warmupType}_warmup`] || SPORT_LIBRARY.Lifting.lower_warmup
   return (
@@ -747,7 +761,8 @@ const VIEW_KEY = 'hale_session_view'
 function readSessionView() { try { return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'gym' } catch { return 'gym' } }
 function writeSessionView(v) { try { localStorage.setItem(VIEW_KEY, v) } catch {} }
 
-const restFor = (ex) => toInt(ex?.targetReps, 8) <= 5 ? 150 : 90   // heavier sets get longer rest
+// Rest set by the program (imported programs carry restSeconds), else heavier sets get longer rest
+const restFor = (ex) => ex?.restSeconds > 0 ? ex.restSeconds : toInt(ex?.targetReps, 8) <= 5 ? 150 : 90
 const fmtClock = (s) => `${Math.floor(s / 60)}:${String(Math.max(0, s) % 60).padStart(2, '0')}`
 const fmtNum = (n) => (n % 1 === 0 ? String(n) : n.toFixed(1))
 const buzz = (p) => { try { navigator.vibrate?.(p) } catch {} }
@@ -913,7 +928,7 @@ function GymView({ workout, liveExercises, loggedSets, getLastSession, onLog, on
       const after = pending.find(k => k > safeIdx)
       between = after != null
       nextIdx = between ? after : pending[0]
-      total = between ? (ex.supersetRest ?? SUPERSET_REST_DEFAULT) : 90
+      total = between ? (ex.supersetRest ?? SUPERSET_REST_DEFAULT) : (liveExercises[group[0]]?.restSeconds || 90)
     } else {
       const stay = !inSuperset && need(safeIdx)
       const lastOfGroup = group[group.length - 1]
@@ -1854,7 +1869,7 @@ const STRUCTURES = [
   { name:'Hybrid Strength + Cardio',  desc:'5 days. Lifting and running together' },
 ]
 
-function WeeklyOverview({ programs, sessions, activeProgramId, onSelectProgram, onOpenProgram, onNewProgram, onUseTemplate, onViewExercise, onGoMove, loading }) {
+function WeeklyOverview({ programs, sessions, activeProgramId, onSelectProgram, onOpenProgram, onNewProgram, onImport, onUseTemplate, onViewExercise, onGoMove, loading }) {
   const activeProgram = programs.find(p => p.id === activeProgramId) || programs[0]
 
   const getNextWorkout = (program) => {
@@ -1926,6 +1941,7 @@ function WeeklyOverview({ programs, sessions, activeProgramId, onSelectProgram, 
         </Section>
         <div style={stack(8)}>
           <Button variant="secondary" full icon="plus" onClick={onNewProgram}>Build my own</Button>
+          <Button variant="quiet" full onClick={onImport}>Import from a spreadsheet</Button>
           <p className="t-footnote c-2" style={{ textAlign:'center', fontWeight:400 }}>Working with a coach? They can load your program for you.</p>
         </div>
       </div>
@@ -1997,6 +2013,7 @@ function WeeklyOverview({ programs, sessions, activeProgramId, onSelectProgram, 
               })}
             </Card>
             <Button variant="secondary" full icon="plus" onClick={onNewProgram}>New program</Button>
+            <Button variant="quiet" full onClick={onImport}>Import from a spreadsheet</Button>
           </div>
         </Section>
       </div>
@@ -2174,6 +2191,18 @@ export default function LiftScreen({ userId, userProfile, onGoEat, onGoMove, dee
     await reloadAll()
   }
   const openProgram = (p) => { setSelectedProgram(p); setView('detail') }
+  // Imported programs become the current program, so Up next points at them
+  const handleImport = async (prog) => {
+    await saveProgram(userId, prog)
+    const fresh = await getPrograms(userId)
+    const saved = fresh.find(p => p.id === prog.id)
+    if (!saved) return false
+    setPrograms(fresh)
+    try { localStorage.setItem('active_program_id', saved.id); setActiveProgramId(saved.id) } catch {}
+    setSelectedProgram(saved)
+    setView('detail')
+    return true
+  }
   const newProgram = () => { setEditingProgram({ id:uid(), name:'', phases:[] }); setView('builder') }
 
   return (
@@ -2189,6 +2218,7 @@ export default function LiftScreen({ userId, userProfile, onGoEat, onGoMove, dee
             else setView('detail')
           }}
           onNewProgram={newProgram}
+          onImport={() => setView('import')}
           onUseTemplate={(name) => {
             const make = PROGRAM_TEMPLATES[name]
             setSelectedProgram(null)
@@ -2203,6 +2233,10 @@ export default function LiftScreen({ userId, userProfile, onGoEat, onGoMove, dee
           onStartWorkout={handleStartWorkout}
           onViewHistory={() => setView('history')}
           onViewProgress={(name, id) => { setProgressExercise({ name, id }); setView('progress') }} />
+      )}
+      {view === 'import' && (
+        <ImportProgram onBack={() => setView('home')} onImport={handleImport}
+          onEdit={(prog) => { setSelectedProgram(null); setEditingProgram(prog); setView('builder') }} />
       )}
       {view === 'builder' && editingProgram && (
         <ProgramBuilder key={editingProgram.id} program={editingProgram} onSave={handleSaveProgram}
