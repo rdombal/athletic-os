@@ -145,7 +145,8 @@ async function callAI(prompt, timeoutMs = 25000) {
       body: JSON.stringify({ prompt }),
       signal: controller.signal,
     })
-    const data = await res.json()
+    // A platform timeout returns an HTML/text page, not JSON
+    const data = await res.json().catch(() => ({ error: res.status === 504 ? 'The server timed out' : `Server error ${res.status}` }))
     if (data.error) throw new Error(data.error)
     return data.text
   } catch(e) {
@@ -1189,14 +1190,15 @@ function DeepDiveScreen({ prompt, onBack }) {
   const [resp, setResp] = useState('')
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
+  const [reason, setReason] = useState('')
   const pillar = PILLARS.find(p => p.prompt === prompt)
   const sources = (pillar && PILLAR_SOURCES[pillar.num]) || []
   const load = () => {
     setLoading(true); setFailed(false)
     const ask = pillar && sources.length ? buildDeepDivePrompt(pillar, sources, prompt) : prompt + '\n\nBe conversational, practical, and concise. No fluff.'
-    callAI(ask)
+    callAI(ask, 50000)
       .then(setResp)
-      .catch(() => setFailed(true))
+      .catch(e => { setFailed(true); setReason(e.message === 'timeout' ? 'It took too long to respond.' : e.message || '') })
       .finally(() => setLoading(false))
   }
   useEffect(load, [prompt])
@@ -1214,6 +1216,7 @@ function DeepDiveScreen({ prompt, onBack }) {
               : failed ? (
                 <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
                   <p className="t-body c-2">Couldn't load the summary. The sources below are still worth a look.</p>
+                  {reason && <p className="t-footnote c-3" style={{ fontWeight:400 }}>{reason}</p>}
                   <Button size="md" variant="secondary" onClick={load} style={{ alignSelf:'flex-start' }}>Try again</Button>
                 </div>
               ) : (
