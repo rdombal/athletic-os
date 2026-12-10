@@ -53,3 +53,41 @@ export const PILLAR_SOURCES = {
     { type:'study', title:'Exercise and fluid replacement, ACSM position stand (2007)', from:'Sawka et al., Medicine & Science in Sports & Exercise', url:'https://pubmed.ncbi.nlm.nih.gov/17277604/', why:'The standard reference on fluids and electrolytes during exercise' },
   ],
 }
+
+// "What the research says" for each Pillar's Go deeper page, keyed by pillar number.
+// Written from the sources above only. Reviewed by Ryan before publishing.
+// No em dashes, no exclamation marks, no stats that aren't in a listed source.
+export const PILLAR_SUMMARIES = {
+  1: [ // Sleep
+    "The expert consensus is simple: adults do best on seven or more hours a night, and regularly getting less is linked to worse health and performance. In a study of young athletes, those who slept less were injured more often. Matthew Walker's case, on both Huberman and Attia, is that sleep underpins nearly everything else you are working on, from muscle repair to mood to long-term health.",
+    "The habits that move the needle are basic. Keep your wake time consistent, even on weekends. Get outside light early in the day. Keep the bedroom cool and dark, and cut off caffeine well before bed. Consistency matters more than any single perfect night.",
+  ],
+  2: [ // Protein
+    "The research points to a clear range. A large review of resistance training studies found that muscle gains level off around 1.6 g of protein per kg of bodyweight a day, which works out to roughly 0.7 to 1 g per pound. The International Society of Sports Nutrition lands in the same place for active people.",
+    "How you get there matters less than getting there. Layne Norton's view is that total daily protein does most of the work, and timing is a minor detail. Don Layman and the ISSN both suggest spreading it across meals rather than loading it into dinner, with a solid serving at each one. Whole food sources make that easier.",
+  ],
+  3: [ // Movement
+    "Peter Attia frames exercise as training for the life you want at 80: carrying groceries, playing with grandkids, getting up off the floor. Rhonda Patrick calls exercise the most powerful tool we have for healthy aging, and cardiorespiratory fitness is one of the strongest markers of how long and how well people live.",
+    "You don't need much complexity to get there. Andy Galpin's approach is a simple weekly mix of strength, cardio and mobility. Tim DiFrancesco argues anyone who moves, runners included, should also lift. And daily steps count: a large study across 15 groups found that more steps meant lower risk of early death, with the benefit leveling off well before 10,000 for older adults.",
+  ],
+  4: [ // Zone 2
+    "Zone 2 is steady, easy effort. Iñigo San-Millán, the researcher most associated with it, explains that it trains your mitochondria and your ability to burn fat for fuel, which supports metabolic health and endurance. Without a lab test, the talk test works: you are working, but you can still hold a conversation.",
+    "Andy Galpin breaks endurance into a few types, and the long, steady kind is built with consistent, easy sessions over weeks and months. That easy base pairs well with a small amount of hard work. Rhonda Patrick highlights the Norwegian 4x4, one tough interval session a week, as a way to raise VO2 max on top of your Zone 2.",
+  ],
+  5: [ // Progressive overload
+    "Progressive overload means gradually asking more of your muscles over time, as NASM puts it in plain terms. Adding weight is one way, but not the only one. A 2022 study found that adding reps built about as much muscle as adding weight, so you can progress even when the next plate feels out of reach.",
+    "Volume matters too. A review by Brad Schoenfeld found that more weekly sets per muscle build more muscle, up to a point. Andy Galpin explains how to aim it: heavier loads and lower reps lean toward strength, moderate loads taken close to failure lean toward size. Layne Norton adds that creatine is one of the few supplements with strong evidence behind it.",
+  ],
+  6: [ // Recovery
+    "Recovery is where training turns into progress. Andy Galpin's advice is to check how recovered you actually are, through sleep, mood, soreness and motivation, and to get the fundamentals right first: sleep, enough food and lower stress. These do far more than any gadget.",
+    "Some popular tools come with tradeoffs. A study in the Journal of Physiology found that ice baths right after lifting reduced long-term gains in muscle and strength, so if building muscle is the goal, keep cold away from your lifting sessions. Heat is a gentler option: Rhonda Patrick describes regular sauna use as an optional add-on, with an emphasis on rehydrating afterward.",
+  ],
+  7: [ // Stress and balance
+    "Stress is part of training and part of life. Problems come when it never lets up. Huberman's most practical tool is the physiological sigh: two inhales through the nose, then a long, slow exhale. In a study he co-led, five minutes a day of this kind of exhale-focused breathing improved mood more than the same time spent on mindfulness meditation.",
+    "Psychiatrist Paul Conti, speaking with Peter Attia, makes the case that emotional health is physical health. How you feel about yourself and your relationships shapes how long and how well you live. Protecting time for people and things you enjoy is part of the plan, not a break from it.",
+  ],
+  8: [ // Hydration
+    "Hydration is simpler than most advice makes it. Huberman suggests a steady daily target spread across the first ten hours you're awake, rather than chugging water at night. Andy Galpin adds guidance for training: drink more around hard or long sessions, and add electrolytes on hot or sweaty days.",
+    "The American College of Sports Medicine's position stand is the standard reference. The goal during exercise is to avoid losing too much fluid through sweat, without overdrinking. Needs vary a lot from person to person, so thirst, sweat and the color of your urine are useful guides.",
+  ],
+}

@@ -8,7 +8,7 @@ import LiftScreen from './LiftScreen'
 import MoveScreen, { QuickRelief, getWarmupType } from './MoveScreen'
 import { ExerciseList } from './ui/Routine'
 import { Sheet } from './ui/Sheet'
-import { PILLAR_SOURCES } from './pillarSources'
+import { PILLAR_SOURCES, PILLAR_SUMMARIES } from './pillarSources'
 import { Toast, TabBar, ScreenHeader, HaleMark as HaleLogo, Button, IconButton, Card as UICard, Row, Skeleton, Icon,
   Chip as UIChip, ChipRow as UIChipRow, Section, Field, TextInput, TextArea, Segmented, OptionCards, Token, Disclosure, Hairline, ChoiceList, StepProgress } from './ui'
 import {
@@ -1127,33 +1127,6 @@ function PillarsScreen({ onDeepDive }) {
 }
 
 // Grounds the answer in the pillar's curated sources so the AI never invents citations.
-function buildDeepDivePrompt(pillar, sources, question) {
-  const list = sources.map(x => `- ${x.title} (${x.from}): ${x.why}`).join('\n')
-  return `You are writing for Hale, a calm, guilt-free health app for busy active adults.
-Pillar: ${pillar.title}
-Question: ${question}
-
-Base everything ONLY on the ideas in these sources. Do not mention, cite or invent any other studies, statistics, people or products:
-${list}
-
-Write in plain, warm language. No markdown, no asterisks, no em dashes, no exclamation marks.
-Use exactly this format:
-RESEARCH:
-Two short paragraphs on what the research and these experts say.
-THIS WEEK:
-- one small, specific action
-- one small, specific action
-- one small, specific action`
-}
-
-function parseDeepDive(text) {
-  const clean = text.replace(/\*\*/g, '')
-  const m = clean.split(/THIS WEEK:?/i)
-  const research = (m[0] || '').replace(/RESEARCH:?/i, '').split(/\n{2,}|\n(?=\S)/).map(t => t.trim()).filter(Boolean)
-  const actions = m[1] ? m[1].split('\n').map(t => t.replace(/^[-•*\d.)\s]+/, '').trim()).filter(Boolean) : []
-  return { research, actions }
-}
-
 const SOURCE_ICON = { podcast:'podcast', video:'video', article:'article', study:'study' }
 
 function SourceRow({ src }) {
@@ -1187,22 +1160,9 @@ function SourceGroup({ title, items }) {
 }
 
 function DeepDiveScreen({ prompt, onBack }) {
-  const [resp, setResp] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [failed, setFailed] = useState(false)
-  const [reason, setReason] = useState('')
   const pillar = PILLARS.find(p => p.prompt === prompt)
   const sources = (pillar && PILLAR_SOURCES[pillar.num]) || []
-  const load = () => {
-    setLoading(true); setFailed(false)
-    const ask = pillar && sources.length ? buildDeepDivePrompt(pillar, sources, prompt) : prompt + '\n\nBe conversational, practical, and concise. No fluff.'
-    callAI(ask, 50000)
-      .then(setResp)
-      .catch(e => { setFailed(true); setReason(e.message === 'timeout' ? 'It took too long to respond.' : e.message || '') })
-      .finally(() => setLoading(false))
-  }
-  useEffect(load, [prompt])
-  const { research, actions } = parseDeepDive(resp)
+  const summary = (pillar && PILLAR_SUMMARIES[pillar.num]) || []
   const listen = sources.filter(x => x.type === 'podcast' || x.type === 'video')
   const read = sources.filter(x => x.type === 'study' || x.type === 'article')
 
@@ -1210,34 +1170,10 @@ function DeepDiveScreen({ prompt, onBack }) {
     <>
       <ScreenHeader title={pillar ? pillar.title : 'Go deeper'} subtitle={pillar ? pillar.identity : null} onBack={onBack} backLabel="Back to Pillars" />
       <div style={{ padding:'0 var(--edge)', display:'flex', flexDirection:'column', gap:28 }}>
-        <Section title="What the research says">
-          <UICard>
-            {loading ? <Skeleton lines={6} label="Writing your summary" />
-              : failed ? (
-                <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
-                  <p className="t-body c-2">Couldn't load the summary. The sources below are still worth a look.</p>
-                  {reason && <p className="t-footnote c-3" style={{ fontWeight:400 }}>{reason}</p>}
-                  <Button size="md" variant="secondary" onClick={load} style={{ alignSelf:'flex-start' }}>Try again</Button>
-                </div>
-              ) : (
-                <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
-                  {research.map((t, i) => <p key={i} className="t-body">{t}</p>)}
-                </div>
-              )}
-          </UICard>
-        </Section>
-
-        {!loading && actions.length > 0 && (
-          <Section title="Try this week">
-            <UICard tone="inverse" style={{ display:'flex', flexDirection:'column', gap:14 }}>
-              {actions.slice(0, 3).map((a, i) => (
-                <div key={i} style={{ display:'flex', gap:12, alignItems:'flex-start' }}>
-                  <span style={{ width:24, height:24, borderRadius:12, flexShrink:0, display:'flex', alignItems:'center', justifyContent:'center', background:'var(--c-accent)', color:'#1A1A1E' }}>
-                    <Icon name="check" size={14} strokeWidth={2.4} />
-                  </span>
-                  <span className="t-body" style={{ color:'#F2EDE4' }}>{a}</span>
-                </div>
-              ))}
+        {summary.length > 0 && (
+          <Section title="What the research says">
+            <UICard style={{ display:'flex', flexDirection:'column', gap:14 }}>
+              {summary.map((t, i) => <p key={i} className="t-body">{t}</p>)}
             </UICard>
           </Section>
         )}
@@ -1247,7 +1183,7 @@ function DeepDiveScreen({ prompt, onBack }) {
 
         {sources.length > 0 && (
           <p className="t-footnote c-3" style={{ fontWeight:400, textAlign:'center', padding:'0 12px' }}>
-            Summaries are written only from the sources above. General information, not medical advice.
+            Summaries are written from the sources above. General information, not medical advice.
           </p>
         )}
       </div>
