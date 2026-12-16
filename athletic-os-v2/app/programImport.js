@@ -551,22 +551,45 @@ const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i)
 // A warm-up row → display lines: a title ("Mobility Flow · 6 min"), then one line per
 // movement. Notes often hold a comma list of drills, so each drill gets its own line.
 // Sentences that only repeat context shown elsewhere (phase name, "Week 3") are dropped.
+const normText = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+
+// Warm-up note text → one line per drill. Sentences that only repeat context shown
+// elsewhere (a phase header like "Phase 1: Base Camp (Weeks 1-4)", "Week 3") are dropped.
+function noteLines(note, context = []) {
+  const ctx = context.filter(Boolean).map(c => normText(c).replace(/ week \d+$/, ''))
+  const out = []
+  const sentences = String(note || '').split(/(?<=[.!])\s+(?=[A-Z0-9])/).map(t => t.trim().replace(/\.$/, '')).filter(Boolean)
+  for (const t of sentences) {
+    const n = normText(t)
+    if (/^(week|wk)\s*\d+$/.test(n)) continue
+    if (/\((weeks?|wks?)\s*\d+\s*[-–]\s*\d+\)$/i.test(t)) continue
+    if (ctx.some(c => c && (n === c || c.includes(n) || n.endsWith(c)))) continue
+    const parts = t.split(/,\s*/)
+    if (parts.length >= 3 && !t.includes(':') && parts.every(p => p.length <= 50)) out.push(...parts.map(p => p.replace(/^[a-z]/, c => c.toUpperCase())))
+    else out.push(t)
+  }
+  return out
+}
+
+// A warm-up row → display lines: a title ("Mobility Flow · 6 min"), then one line per drill
 function warmupLines(x) {
   const name = x.name.replace(WARMUP, '').replace(/^[\s:–-]+/, '') || x.name
   const dur = /\b(min|mins|minutes?|sec|s)\b|^\d+\s*(m|s)$/i.test(x.repsText || '') ? x.repsText : ''
-  const lines = [dur ? `${name} · ${dur}` : name]
-  const norm = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-  const context = [x.phase, x.day].filter(Boolean).map(norm)
-  const sentences = String(x.notes || '').split(/(?<=[.!])\s+(?=[A-Z0-9])/).map(t => t.trim().replace(/\.$/, '')).filter(Boolean)
-  for (const t of sentences) {
-    const n = norm(t)
-    if (/^(week|wk)\s*\d+$/.test(n)) continue
-    if (context.some(c => c && (n === c || c.includes(n) || n.endsWith(c)))) continue
-    const parts = t.split(/,\s*/)
-    if (parts.length >= 3 && !t.includes(':') && parts.every(p => p.length <= 50)) lines.push(...parts.map(p => p.replace(/^[a-z]/, c => c.toUpperCase())))
-    else lines.push(t)
+  return [dur ? `${name} · ${dur}` : name, ...noteLines(x.notes, [x.phase, x.day])]
+}
+
+// A stored warm-up → { title, steps } for display. Handles warm-ups saved by older
+// imports as one long line ("Mobility Flow. Phase 1 ... 90/90 hip switches, ...").
+// Session-length and "busy day" tips are split out so they read as notes, not drills.
+export function warmupSteps(text, context = []) {
+  let lines = String(text || '').split('\n').map(l => l.trim()).filter(Boolean)
+  if (lines.length === 1 && /[.!]\s/.test(lines[0])) {
+    const [first, ...rest] = lines[0].split(/(?<=[.!])\s+(?=[A-Z0-9])/)
+    lines = [first.replace(/\.$/, ''), ...noteLines(rest.join(' '), context)]
   }
-  return lines
+  const [title = 'Warmup', ...body] = lines
+  const isTip = l => /^(session\b|busy day|short on time|lighter week|test week)/i.test(l)
+  return { title, steps: body.filter(l => !isTip(l)), tips: body.filter(isTip) }
 }
 
 function buildWorkout(dayName, rows, warnings) {

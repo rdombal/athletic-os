@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import { Chip, ChipRow, Card, Button, Row, Section, Segmented, Field, TextArea, Skeleton, Disclosure, ScreenHeader } from './ui'
 import { RoutineCard, ExerciseList } from './ui/Routine'
+import { warmupSteps } from './programImport'
 
 
 async function callAI(prompt, timeoutMs = 25000) {
@@ -657,20 +658,25 @@ export default function MoveScreen({ onSave, pendingSession, onClearPending, onS
     const { warmupType, workoutName, warmup } = pendingSession
     // A program's own warm-up (from an import) wins over the generic routine
     if (warmup) {
-      const [title, ...steps] = String(warmup).split('\n').filter(Boolean)
+      const { title, steps, tips } = warmupSteps(warmup, pendingSession.phaseContext || [])
       return (
         <>
-        <ScreenHeader title={title || 'Warmup'} subtitle={`Before ${workoutName} · from your program`} onBack={onClearPending} />
+        <ScreenHeader title="Warmup" subtitle={title} onBack={onClearPending} />
         <div style={{ padding:'0 var(--edge)', display:'flex', flexDirection:'column', gap:16 }}>
           {steps.length > 0 && (
             <Card style={{ padding:'4px 20px' }}>
               {steps.map((l, i) => (
-                <p key={i} className="t-body" style={{ padding:'12px 0', borderTop: i ? '1px solid var(--c-line)' : 'none' }}>{l}</p>
+                <p key={i} className="t-body" style={{ padding:'14px 0', borderTop: i ? '1px solid var(--c-line)' : 'none' }}>{l}</p>
               ))}
             </Card>
           )}
+          {tips.length > 0 && (
+            <div style={{ display:'flex', flexDirection:'column', gap:4, padding:'0 4px' }}>
+              {tips.map((l, i) => <p key={i} className="t-footnote c-2">{l}</p>)}
+            </div>
+          )}
           <div style={{ display:'flex', flexDirection:'column', gap:8, paddingTop:8 }}>
-            <Button full iconAfter="arrowRight" onClick={()=>onStartSession(pendingSession)}>Warmed up. Start {workoutName}</Button>
+            <Button full iconAfter="arrowRight" onClick={()=>onStartSession(pendingSession)}>Start workout</Button>
             <Button variant="quiet" full onClick={()=>onStartSession(pendingSession)}>Skip warmup</Button>
           </div>
         </div>

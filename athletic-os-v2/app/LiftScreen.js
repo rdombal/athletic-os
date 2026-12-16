@@ -8,7 +8,7 @@ import { Button, IconButton, Card, Chip, ChipRow, Section, Row, Field, TextInput
 import { Sheet, ConfirmSheet } from './ui/Sheet'
 import { ExerciseList } from './ui/Routine'
 import ImportProgram from './ImportProgram'
-import { phaseGroups, phaseLabel } from './programImport'
+import { phaseGroups, phaseLabel, warmupSteps } from './programImport'
 
 function buildNutritionNudge(profile, workoutType) {
   if (!profile?.goal) return ''
@@ -690,7 +690,8 @@ function WarmupSuggestion({ workout }) {
   const [open, setOpen] = useState(false)
   // A program's own warm-up (from an import) wins over the generic routine
   if (workout.warmup) {
-    const [title, ...lines] = String(workout.warmup).split('\n').filter(Boolean)
+    const { title, steps, tips } = warmupSteps(workout.warmup)
+    const lines = [...steps, ...tips]
     return (
       <Card flat tone="muted" style={{ padding:'4px 16px' }}>
         <Disclosure open={open} onToggle={() => setOpen(v => !v)}>

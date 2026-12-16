@@ -688,7 +688,7 @@ function HomeScreen({ onNav, onSave, profile, userId, programs, recentSessions, 
           )}
           <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
             <Button variant="accent" full iconAfter="arrowRight"
-              onClick={()=>onStartWarmup({ programId:next.program.id, phaseId:next.phase.id, workoutId:next.workout.id, workoutName:next.workout.name, warmupType:next.warmupType, warmup:next.workout.warmup || null })}>
+              onClick={()=>onStartWarmup({ programId:next.program.id, phaseId:next.phase.id, workoutId:next.workout.id, workoutName:next.workout.name, warmupType:next.warmupType, warmup:next.workout.warmup || null, phaseContext:[next.phase?.block, next.phase?.name] })}>
               Start with warmup
             </Button>
             <button onClick={()=>onNav('lift')} className="t-callout" style={{ height:44, border:'none', background:'none', color:'#B8B3A9' }}>
