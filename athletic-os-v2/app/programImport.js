@@ -445,7 +445,7 @@ export function buildProgram(rows, { headerRow = -1, mapping = [], name = '' } =
 
     const base = {
       row: r + 1, name: exName, order: get(row, 'order'), notes: get(row, 'notes'),
-      restText: get(row, 'rest'), tempo: get(row, 'tempo'),
+      restText: get(row, 'rest'), tempo: get(row, 'tempo'), repsText: get(row, 'reps'),
       week: ctx.week, day: ctx.day, phase: ctx.phase,
       sets: parseSets(get(row, 'sets')), reps: parseReps(get(row, 'reps')),
       rpe: C.rpe >= 0 ? parseRpe(get(row, 'rpe')) : C.rir >= 0 ? rirToRpe(get(row, 'rir')) : null,
@@ -548,18 +548,39 @@ export function buildProgram(rows, { headerRow = -1, mapping = [], name = '' } =
 
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i)
 
+// A warm-up row → display lines: a title ("Mobility Flow · 6 min"), then one line per
+// movement. Notes often hold a comma list of drills, so each drill gets its own line.
+// Sentences that only repeat context shown elsewhere (phase name, "Week 3") are dropped.
+function warmupLines(x) {
+  const name = x.name.replace(WARMUP, '').replace(/^[\s:–-]+/, '') || x.name
+  const dur = /\b(min|mins|minutes?|sec|s)\b|^\d+\s*(m|s)$/i.test(x.repsText || '') ? x.repsText : ''
+  const lines = [dur ? `${name} · ${dur}` : name]
+  const norm = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  const context = [x.phase, x.day].filter(Boolean).map(norm)
+  const sentences = String(x.notes || '').split(/(?<=[.!])\s+(?=[A-Z0-9])/).map(t => t.trim().replace(/\.$/, '')).filter(Boolean)
+  for (const t of sentences) {
+    const n = norm(t)
+    if (/^(week|wk)\s*\d+$/.test(n)) continue
+    if (context.some(c => c && (n === c || c.includes(n) || n.endsWith(c)))) continue
+    const parts = t.split(/,\s*/)
+    if (parts.length >= 3 && !t.includes(':') && parts.every(p => p.length <= 50)) lines.push(...parts.map(p => p.replace(/^[a-z]/, c => c.toUpperCase())))
+    else lines.push(t)
+  }
+  return lines
+}
+
 function buildWorkout(dayName, rows, warnings) {
   const workout = { name: cleanDay(dayName), exercises: [] }
   if (/optional/i.test(dayName)) workout.optional = true
   const warm = []
   for (const x of rows) {
     if (WARMUP.test(x.order) || WARMUP.test(x.name)) {
-      warm.push({ name: x.name.replace(WARMUP, '').replace(/^[\s:–-]+/, '') || x.name, note: x.notes })
+      warm.push(x)
       continue
     }
     workout.exercises.push(buildExercise(x))
   }
-  if (warm.length) workout.warmup = warm.map(w => [w.name, w.note].filter(Boolean).join('. ')).join('\n')
+  if (warm.length) workout.warmup = warm.flatMap(warmupLines).join('\n')
   if (workout.exercises.some(e => e.targetRpe != null)) workout.useRpe = true
   linkSupersets(workout.exercises, rows.filter(x => !(WARMUP.test(x.order) || WARMUP.test(x.name))))
   return workout

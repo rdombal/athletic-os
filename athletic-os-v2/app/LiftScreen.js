@@ -690,12 +690,12 @@ function WarmupSuggestion({ workout }) {
   const [open, setOpen] = useState(false)
   // A program's own warm-up (from an import) wins over the generic routine
   if (workout.warmup) {
-    const lines = String(workout.warmup).split('\n').filter(Boolean)
+    const [title, ...lines] = String(workout.warmup).split('\n').filter(Boolean)
     return (
       <Card flat tone="muted" style={{ padding:'4px 16px' }}>
         <Disclosure open={open} onToggle={() => setOpen(v => !v)}>
           <span className="t-callout" style={{ fontWeight:600 }}>Warmup</span>
-          <span className="t-footnote c-2" style={{ display:'block', fontWeight:400 }}>From your program</span>
+          <span className="t-footnote c-2" style={{ display:'block', fontWeight:400 }}>{title} · from your program</span>
         </Disclosure>
         {open && <div style={{ paddingBottom:12, ...stack(6) }}>{lines.map((l, i) => <p key={i} className="t-subhead">{l}</p>)}</div>}
       </Card>

@@ -654,7 +654,29 @@ export default function MoveScreen({ onSave, pendingSession, onClearPending, onS
 
   // ─── Pre-session warmup: the step between Home's "Start" and the lift ─────────
   if (pendingSession) {
-    const { warmupType, workoutName } = pendingSession
+    const { warmupType, workoutName, warmup } = pendingSession
+    // A program's own warm-up (from an import) wins over the generic routine
+    if (warmup) {
+      const [title, ...steps] = String(warmup).split('\n').filter(Boolean)
+      return (
+        <>
+        <ScreenHeader title={title || 'Warmup'} subtitle={`Before ${workoutName} · from your program`} onBack={onClearPending} />
+        <div style={{ padding:'0 var(--edge)', display:'flex', flexDirection:'column', gap:16 }}>
+          {steps.length > 0 && (
+            <Card style={{ padding:'4px 20px' }}>
+              {steps.map((l, i) => (
+                <p key={i} className="t-body" style={{ padding:'12px 0', borderTop: i ? '1px solid var(--c-line)' : 'none' }}>{l}</p>
+              ))}
+            </Card>
+          )}
+          <div style={{ display:'flex', flexDirection:'column', gap:8, paddingTop:8 }}>
+            <Button full iconAfter="arrowRight" onClick={()=>onStartSession(pendingSession)}>Warmed up. Start {workoutName}</Button>
+            <Button variant="quiet" full onClick={()=>onStartSession(pendingSession)}>Skip warmup</Button>
+          </div>
+        </div>
+        </>
+      )
+    }
     const routine = SPORT_LIBRARY.Lifting[`${warmupType}_warmup`] || SPORT_LIBRARY.Lifting.lower_warmup
     return (
       <>
