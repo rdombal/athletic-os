@@ -4,7 +4,7 @@
 import { useState, useRef, useMemo } from 'react'
 import { Button, Card, Chip, ChipRow, Section, Field, TextInput, TextArea, Segmented, Disclosure, ScreenHeader, Icon } from './ui'
 import s from './ui/ui.module.css'
-import { FIELDS, parseDelimited, readXlsx, analyzeTable, buildProgram, finalizeProgram, mappingPrompt, parseMappingReply } from './programImport'
+import { FIELDS, parseDelimited, readXlsx, analyzeTable, buildProgram, finalizeProgram, mappingPrompt, parseMappingReply, phaseGroups, phaseLabel } from './programImport'
 
 const pad = { padding:'0 var(--edge)' }
 const stack = (gap) => ({ display:'flex', flexDirection:'column', gap })
@@ -177,9 +177,9 @@ export default function ImportProgram({ onBack, onImport, onEdit }) {
 
         {st ? (
           <Card style={stack(6)}>
-            <span className="t-headline">{st.phases} phase{st.phases !== 1 ? 's' : ''} · {st.workouts} workout{st.workouts !== 1 ? 's' : ''} · {st.exercises} exercises</span>
+            <span className="t-headline">{st.phases} phase{st.phases !== 1 ? 's' : ''} · {st.weeks} week{st.weeks !== 1 ? 's' : ''} · {st.workouts} workout{st.workouts !== 1 ? 's' : ''}</span>
             <span className="t-subhead c-2" style={{ fontWeight:400 }}>
-              {[st.withWeight && `${st.withWeight} target weights`, st.withRpe && `${st.withRpe} with RPE`, st.supersets && `${st.supersets} supersets`, st.warmups && `warm-ups on ${st.warmups} workouts`].filter(Boolean).join(' · ') || 'Sets and reps only'}
+              {[`${st.exercises} exercises`, st.withWeight && `${st.withWeight} target weights`, st.withRpe && `${st.withRpe} with RPE`, st.supersets && `${st.supersets} supersets`, st.warmups && `warm-ups on ${st.warmups} workouts`].filter(Boolean).join(' · ') || 'Sets and reps only'}
             </span>
           </Card>
         ) : (
@@ -234,25 +234,47 @@ export default function ImportProgram({ onBack, onImport, onEdit }) {
   )
 }
 
-// Phases → workouts → exercises, one phase open at a time
+// Phases → (weeks) → workouts → exercises, one phase open at a time.
+// A phase split by week shows its weeks inside it, one week open at a time.
 function Preview({ program }) {
   const [open, setOpen] = useState(0)
+  const [openWeek, setOpenWeek] = useState(0)
+  const groups = phaseGroups(program.phases)
   return (
     <Section title="Preview">
       <Card style={{ padding:'4px 16px' }}>
-        {program.phases.map((ph, i) => (
-          <div key={ph.id} style={{ borderTop: i ? '1px solid var(--c-line)' : 'none' }}>
-            <Disclosure open={open === i} onToggle={() => setOpen(open === i ? -1 : i)}>
-              <span className="t-callout" style={{ fontWeight:600 }}>{ph.name}</span>
-              <span className="t-footnote c-2" style={{ display:'block', fontWeight:400 }}>{ph.weeks} week{ph.weeks !== 1 ? 's' : ''} · {ph.workouts.length} workout{ph.workouts.length !== 1 ? 's' : ''}</span>
-            </Disclosure>
-            {open === i && (
-              <div style={{ ...stack(16), paddingBottom:14 }}>
-                {ph.workouts.map(w => <WorkoutPreview key={w.id} workout={w} />)}
-              </div>
-            )}
-          </div>
-        ))}
+        {groups.map((g, i) => {
+          const nWorkouts = g.phases.reduce((a, p) => a + p.workouts.length, 0)
+          return (
+            <div key={g.key} style={{ borderTop: i ? '1px solid var(--c-line)' : 'none' }}>
+              <Disclosure open={open === i} onToggle={() => { setOpen(open === i ? -1 : i); setOpenWeek(0) }}>
+                <span className="t-callout" style={{ fontWeight:600 }}>{g.name}</span>
+                <span className="t-footnote c-2" style={{ display:'block', fontWeight:400 }}>{g.weeks} week{g.weeks !== 1 ? 's' : ''} · {nWorkouts} workout{nWorkouts !== 1 ? 's' : ''}</span>
+              </Disclosure>
+              {open === i && (g.phases.length === 1 ? (
+                <div style={{ ...stack(16), paddingBottom:14 }}>
+                  {g.phases[0].workouts.map(w => <WorkoutPreview key={w.id} workout={w} />)}
+                </div>
+              ) : (
+                <div style={{ paddingLeft:12, paddingBottom:8 }}>
+                  {g.phases.map((ph, k) => (
+                    <div key={ph.id} style={{ borderTop: k ? '1px solid var(--c-line)' : 'none' }}>
+                      <Disclosure open={openWeek === k} onToggle={() => setOpenWeek(openWeek === k ? -1 : k)}>
+                        <span className="t-subhead" style={{ fontWeight:600 }}>{phaseLabel(ph)}</span>
+                        <span className="t-footnote c-2" style={{ display:'block', fontWeight:400 }}>{ph.workouts.length} workout{ph.workouts.length !== 1 ? 's' : ''}</span>
+                      </Disclosure>
+                      {openWeek === k && (
+                        <div style={{ ...stack(16), paddingBottom:14 }}>
+                          {ph.workouts.map(w => <WorkoutPreview key={w.id} workout={w} />)}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )
+        })}
       </Card>
     </Section>
   )

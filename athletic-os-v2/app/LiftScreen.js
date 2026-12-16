@@ -8,6 +8,7 @@ import { Button, IconButton, Card, Chip, ChipRow, Section, Row, Field, TextInput
 import { Sheet, ConfirmSheet } from './ui/Sheet'
 import { ExerciseList } from './ui/Routine'
 import ImportProgram from './ImportProgram'
+import { phaseGroups, phaseLabel } from './programImport'
 
 function buildNutritionNudge(profile, workoutType) {
   if (!profile?.goal) return ''
@@ -1651,11 +1652,13 @@ function ProgramProgress({ program, sessions, onViewExercise }) {
     return out
   }
 
-  const phaseProgress = program.phases.map(ph => {
-    const ids = new Set(ph.workouts.map(w => w.id))
+  // One progress list per phase; a phase split by week counts all its weeks together
+  const phaseProgress = phaseGroups(program.phases).map(g => {
+    const groupWorkouts = g.phases.flatMap(ph => ph.workouts)
+    const ids = new Set(groupWorkouts.map(w => w.id))
     const phaseSessions = programSessions.filter(s => ids.has(s.workoutId || s.workout_id))
-    const exerciseData = uniqueExercises(ph.workouts).map(ex => ({ ...ex, history:historyFor(ex, phaseSessions) })).filter(e => e.history.length > 0)
-    return { phase:ph, exerciseData }
+    const exerciseData = uniqueExercises(groupWorkouts).map(ex => ({ ...ex, history:historyFor(ex, phaseSessions) })).filter(e => e.history.length > 0)
+    return { phase:{ id:g.key, name:g.name }, exerciseData }
   }).filter(p => p.exerciseData.length > 0)
 
   // Older sessions without a workout id: one flat list
@@ -2005,7 +2008,7 @@ function WeeklyOverview({ programs, sessions, activeProgramId, onSelectProgram, 
                         {p.name}
                         {current && <span className="t-caption" style={{ color:'var(--c-accent-text)', background:'var(--c-accent-soft)', borderRadius:999, padding:'2px 8px' }}>Current</span>}
                       </span>
-                      <span className="t-footnote c-2" style={{ fontWeight:400 }}>{p.phases.length} phase{p.phases.length !== 1 ? 's' : ''} · {workouts} workout{workouts !== 1 ? 's' : ''}</span>
+                      <span className="t-footnote c-2" style={{ fontWeight:400 }}>{phaseGroups(p.phases).length} phase{phaseGroups(p.phases).length !== 1 ? 's' : ''} · {workouts} workout{workouts !== 1 ? 's' : ''}</span>
                     </span>
                     <Icon name="chevronRight" size={18} style={{ color:'var(--c-text-3)' }} />
                   </button>
@@ -2088,22 +2091,35 @@ function ProgramDetail({ program, sessions, onBack, onEdit, onStartWorkout, onVi
   }
   const nextUp = getGlobalNextWorkout()
   const workouts = program.phases.reduce((a, ph) => a + ph.workouts.length, 0)
+  const groups = phaseGroups(program.phases)
+  const workoutCard = ph => (
+    <Card style={{ padding:0, overflow:'hidden' }}>
+      {ph.workouts.length === 0 && <p className="t-subhead c-2" style={{ padding:'16px 20px' }}>No workouts in this phase.</p>}
+      {ph.workouts.map((w, i) => (
+        <WorkoutRow key={w.id} w={w} first={i === 0} isNext={nextUp?.phaseId === ph.id && nextUp?.workoutId === w.id}
+          onStart={() => onStartWorkout(w, program.id, ph.id)} />
+      ))}
+    </Card>
+  )
 
   return (
     <>
-      <ScreenHeader title={program.name} subtitle={`${program.phases.length} phase${program.phases.length !== 1 ? 's' : ''} · ${workouts} workouts`}
+      <ScreenHeader title={program.name} subtitle={`${groups.length} phase${groups.length !== 1 ? 's' : ''} · ${workouts} workouts`}
         onBack={onBack} backLabel="Back to Lift" right={<IconButton icon="edit" label="Edit program" onClick={onEdit} />} />
       <div style={{ ...pad, ...stack(28) }}>
         <Button variant="secondary" size="md" icon="history" onClick={onViewHistory} style={{ alignSelf:'flex-start' }}>Session history</Button>
-        {program.phases.map(ph => (
-          <Section key={ph.id} title={`${ph.name} · ${ph.weeks} weeks`}>
-            <Card style={{ padding:0, overflow:'hidden' }}>
-              {ph.workouts.length === 0 && <p className="t-subhead c-2" style={{ padding:'16px 20px' }}>No workouts in this phase.</p>}
-              {ph.workouts.map((w, i) => (
-                <WorkoutRow key={w.id} w={w} first={i === 0} isNext={nextUp?.phaseId === ph.id && nextUp?.workoutId === w.id}
-                  onStart={() => onStartWorkout(w, program.id, ph.id)} />
-              ))}
-            </Card>
+        {groups.map(g => (
+          <Section key={g.key} title={`${g.name} · ${g.weeks} week${g.weeks !== 1 ? 's' : ''}`}>
+            {g.phases.length === 1 ? workoutCard(g.phases[0]) : (
+              <div style={stack(16)}>
+                {g.phases.map(ph => (
+                  <div key={ph.id} style={stack(8)}>
+                    <span className="t-footnote" style={{ fontWeight:600, padding:'0 4px' }}>{phaseLabel(ph)}</span>
+                    {workoutCard(ph)}
+                  </div>
+                ))}
+              </div>
+            )}
           </Section>
         ))}
         <ProgramProgress program={program} sessions={sessions || []} onViewExercise={onViewProgress || (() => {})} />

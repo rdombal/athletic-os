@@ -511,9 +511,13 @@ export function buildProgram(rows, { headerRow = -1, mapping = [], name = '' } =
       const phaseName = pk && pk !== 'Program'
         ? (runs.length > 1 && weekLabel ? `${pk} · ${weekLabel}` : pk)
         : (weekLabel || 'Phase 1')
+      // A named phase split into weeks keeps its name as `block`, so screens can show
+      // one phase with its weeks inside instead of one phase per week
+      const block = pk && pk !== 'Program' && runs.length > 1 && weekLabel ? pk : null
       const prefix = !hasPhases && weekLabel ? `${weekLabel} · ` : (runs.length > 1 && weekLabel ? `${weekLabel} · ` : '')
       phases.push({
         id: uid(), name: phaseName, weeks,
+        ...(block ? { block } : {}),
         ...(run.start != null ? { weekStart: run.start } : {}),
         workouts: run.workouts.map(w => ({ ...w, id: uid(), name: `${prefix}${w.name}` })),
       })
@@ -636,11 +640,27 @@ function signature(workouts) {
     [e.name, e.sets, e.targetReps, e.targetRpe ?? '', e.targetWeight ?? '', e.notes, e.restSeconds ?? '', e.supersetRest ?? '', !!e.supersetId])]))
 }
 
+// Consecutive phases that share a `block` read as one phase with weeks inside
+export function phaseGroups(phases) {
+  const groups = []
+  for (const ph of phases || []) {
+    const last = groups[groups.length - 1]
+    if (ph.block && last && last.block === ph.block) last.phases.push(ph)
+    else groups.push({ key: ph.id, block: ph.block || null, name: ph.block || ph.name, phases: [ph] })
+  }
+  return groups.map(g => ({ ...g, weeks: g.phases.reduce((a, p) => a + (p.weeks || 0), 0) }))
+}
+
+// A phase's own label inside its group: "Week 2" rather than "Phase 1 · Week 2"
+export function phaseLabel(ph) {
+  return ph.block && ph.name?.startsWith(`${ph.block} · `) ? ph.name.slice(ph.block.length + 3) : ph.name
+}
+
 export function programStats(program) {
   const workouts = program.phases.flatMap(p => p.workouts)
   const exercises = workouts.flatMap(w => w.exercises)
   return {
-    phases: program.phases.length,
+    phases: phaseGroups(program.phases).length,
     weeks: program.phases.reduce((a, p) => a + (p.weeks || 0), 0),
     workouts: workouts.length,
     exercises: exercises.length,
