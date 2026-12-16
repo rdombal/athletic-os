@@ -445,7 +445,7 @@ export function buildProgram(rows, { headerRow = -1, mapping = [], name = '' } =
 
     const base = {
       row: r + 1, name: exName, order: get(row, 'order'), notes: get(row, 'notes'),
-      restText: get(row, 'rest'), tempo: get(row, 'tempo'), repsText: get(row, 'reps'),
+      restText: get(row, 'rest'), tempo: get(row, 'tempo'), repsText: get(row, 'reps'), setsText: get(row, 'sets'),
       week: ctx.week, day: ctx.day, phase: ctx.phase,
       sets: parseSets(get(row, 'sets')), reps: parseReps(get(row, 'reps')),
       rpe: C.rpe >= 0 ? parseRpe(get(row, 'rpe')) : C.rir >= 0 ? rirToRpe(get(row, 'rir')) : null,
@@ -615,7 +615,30 @@ const cleanDay = (d) => {
   return s
 }
 
+// Timed blocks. "AMRAP 16: Ski Erg" / "EMOM 12 - Rower" in the name, or a duration in the
+// Sets column ("6 min" = rotate the group for 6 minutes), make the exercise part of a block
+// done against the clock rather than in counted sets.
+const TIMED_NAME = /^(amrap|emom)\s*(\d+(?:\.\d+)?)\s*(?:min(?:ute)?s?|')?\s*[:\-–]\s*(.+)$/i
+const TIMED_SETS = /^(\d+(?:\.\d+)?)\s*(?:min(?:ute)?s?|')$/i
+function timedOf(x) {
+  const n = String(x.name || '').match(TIMED_NAME)
+  if (n) return { timed: { format: n[1].toLowerCase(), minutes: +n[2] }, name: n[3].trim() }
+  const t = String(x.setsText || '').trim().match(TIMED_SETS)
+  if (t) return { timed: { format: /density/i.test(x.notes || '') ? 'density' : 'amrap', minutes: +t[1] }, name: x.name }
+  return null
+}
+export const TIMED_LABEL = { amrap: 'AMRAP', emom: 'EMOM', density: 'Density block' }
+// "Density block · 6 min" / "AMRAP · 16 min"
+export function timedLabel(t) { return t ? `${TIMED_LABEL[t.format] || 'Timed'} · ${t.minutes} min` : '' }
+// Shown wherever a program lists an exercise: "AMRAP · 16 min · 15 cal" or "3 × 8"
+export function prescriptionText(ex) {
+  if (ex.timed) return `${timedLabel(ex.timed)}${ex.timed.format === 'emom' ? `, ${ex.sets || 1} rounds` : ''} · ${ex.targetReps ?? ''}`
+  return `${ex.sets || 3} × ${ex.targetReps || 8}`
+}
+
 function buildExercise(x) {
+  const t = timedOf(x)
+  if (t) x = { ...x, name: t.name }
   const m = matchExercise(x.name)
   const restSeconds = parseRestSeconds(x.restText)
   const notes = []
@@ -636,6 +659,11 @@ function buildExercise(x) {
     sets: x.sets?.sets || 3,
     targetReps: x.reps ?? 8,
     notes: notes.join(' · '),
+  }
+  if (t) {
+    ex.timed = t.timed
+    // An AMRAP has no set count: one logged block (however many rounds) completes it
+    ex.sets = t.timed.format === 'emom' ? (x.sets?.sets || 1) : 1
   }
   if (x.reps == null) ex.repsDefaulted = true
   if (x.rpe != null) { ex.targetRpe = x.rpe; ex.useRpe = true }
@@ -675,6 +703,20 @@ function linkSupersets(exercises) {
       if (firstRest) for (const e of members) e.restSeconds = firstRest
     }
     i = j + 1
+  }
+  // A timed block applies to its whole group; rest timers and "rotate D1-D3" notes don't apply
+  const byGroup = {}
+  for (const e of exercises) if (e.supersetId) (byGroup[e.supersetId] ||= []).push(e)
+  for (const members of Object.values(byGroup)) {
+    const t = members.find(e => e.timed)?.timed
+    if (!t) continue
+    const sets = members.find(e => e.timed)?.sets || 1
+    for (const e of members) { e.timed = t; e.sets = sets; e.supersetRest = 0 }
+  }
+  for (const e of exercises) {
+    if (!e.timed) continue
+    delete e.restSeconds
+    e.notes = (e.notes || '').split(' · ').filter(n => !/^Rest:/.test(n)).join(' · ')
   }
   for (const e of exercises) { delete e._order; delete e._restText }
 }

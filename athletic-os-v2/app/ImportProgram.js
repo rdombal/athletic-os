@@ -4,7 +4,7 @@
 import { useState, useRef, useMemo } from 'react'
 import { Button, Card, Chip, ChipRow, Section, Field, TextInput, TextArea, Segmented, Disclosure, ScreenHeader, Icon } from './ui'
 import s from './ui/ui.module.css'
-import { FIELDS, parseDelimited, readXlsx, analyzeTable, buildProgram, finalizeProgram, mappingPrompt, parseMappingReply, phaseGroups, phaseLabel } from './programImport'
+import { FIELDS, parseDelimited, readXlsx, analyzeTable, buildProgram, finalizeProgram, mappingPrompt, parseMappingReply, phaseGroups, phaseLabel, prescriptionText } from './programImport'
 
 const pad = { padding:'0 var(--edge)' }
 const stack = (gap) => ({ display:'flex', flexDirection:'column', gap })
@@ -298,7 +298,7 @@ function WorkoutPreview({ workout }) {
           <span className="t-footnote t-num" style={{ width:22, flexShrink:0, color:'var(--c-accent-text)' }}>{labels[i] || ''}</span>
           <span className="t-footnote" style={{ flex:1, minWidth:0 }}>{ex.name}</span>
           <span className="t-footnote c-2 t-num" style={{ flexShrink:0, fontWeight:400 }}>
-            {ex.sets} × {ex.targetReps}{ex.targetWeight != null ? ` @ ${ex.targetWeight}` : ''}{ex.targetRpe != null ? ` · RPE ${ex.targetRpe}` : ''}
+            {prescriptionText(ex)}{ex.targetWeight != null ? ` @ ${ex.targetWeight}` : ''}{ex.targetRpe != null ? ` · RPE ${ex.targetRpe}` : ''}
           </span>
         </div>
       ))}

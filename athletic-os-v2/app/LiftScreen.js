@@ -8,7 +8,7 @@ import { Button, IconButton, Card, Chip, ChipRow, Section, Row, Field, TextInput
 import { Sheet, ConfirmSheet } from './ui/Sheet'
 import { ExerciseList } from './ui/Routine'
 import ImportProgram from './ImportProgram'
-import { phaseGroups, phaseLabel, warmupSteps } from './programImport'
+import { phaseGroups, phaseLabel, warmupSteps, timedLabel, prescriptionText } from './programImport'
 
 function buildNutritionNudge(profile, workoutType) {
   if (!profile?.goal) return ''
@@ -84,7 +84,7 @@ function ExerciseTable({ exercises }) {
       {main.map(({ ex, tag }, i) => (
         <div key={i} style={{ display:'flex', justifyContent:'space-between', gap:12, padding:'10px 0', borderTop: i ? '1px solid var(--c-line)' : 'none' }}>
           <span className="t-subhead">{tag && <span className="t-num" style={{ color:'var(--c-accent-text)', fontWeight:600, marginRight:6 }}>{tag}</span>}{ex.name}</span>
-          <span className="t-subhead c-2 t-num" style={{ flexShrink:0 }}>{ex.sets || 3} × {ex.targetReps || 8}{ex.targetWeight ? ` @ ${ex.targetWeight}` : ''}</span>
+          <span className="t-subhead c-2 t-num" style={{ flexShrink:0 }}>{prescriptionText(ex)}{ex.targetWeight ? ` @ ${ex.targetWeight}` : ''}</span>
         </div>
       ))}
       {extra > 0 && <div className="t-footnote c-2" style={{ fontWeight:400, paddingTop:8 }}>Plus {extra} athletic add-on{extra !== 1 ? 's' : ''}</div>}
@@ -782,6 +782,139 @@ function useWakeLock(on) {
   }, [on])
 }
 
+// ─── Timed block (AMRAP / EMOM / density) ─────────────────────────────────────
+// A group of exercises done against one clock. Rounds are counted while it runs; logging
+// the block records each round as one set of every exercise, so history and progress
+// keep working like any other lift.
+let beepCtx = null
+const beep = (times = 1) => {
+  try {
+    beepCtx = beepCtx || new (window.AudioContext || window.webkitAudioContext)()
+    for (let i = 0; i < times; i++) {
+      const o = beepCtx.createOscillator(); const g = beepCtx.createGain()
+      const at = beepCtx.currentTime + i * 0.28
+      o.frequency.value = 880; o.connect(g); g.connect(beepCtx.destination)
+      g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.3, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.2)
+      o.start(at); o.stop(at + 0.22)
+    }
+  } catch {}
+}
+const mmss = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`
+
+function TimedBlock({ members, loggedSets, getLastSession, onLogBlock, dark }) {
+  const t = members[0].ex.timed
+  const total = Math.round(t.minutes * 60)
+  const isEmom = t.format === 'emom'
+  const firstLogged = loggedSets[members[0].k]?.sets.filter(Boolean) || []
+  const last = getLastSession(members[0].ex.exerciseId || members[0].ex.id, members[0].ex.name)
+  const lastRounds = last?.sets?.filter(Boolean).length || 0
+  const [run, setRun] = useState({ startedAt: null, before: 0 })
+  const [now, setNow] = useState(Date.now())
+  const [rounds, setRounds] = useState(firstLogged.length || (isEmom ? members[0].ex.sets || 0 : 0))
+  const [weights, setWeights] = useState(() => members.map(({ ex, k }) => {
+    const own = loggedSets[k]?.sets.find(Boolean)
+    if (own) return own.weight ? fmtNum(own.weight) : ''
+    if (ex.targetWeight != null && ex.targetWeight !== '') return String(ex.targetWeight)
+    const l = getLastSession(ex.exerciseId || ex.id, ex.name)?.sets?.find(Boolean)
+    return l?.weight ? fmtNum(l.weight) : ''
+  }))
+  const lastMinute = useRef(0)
+  const ended = useRef(false)
+
+  const running = run.startedAt != null
+  const elapsed = Math.min(total, run.before + (running ? (now - run.startedAt) / 1000 : 0))
+  const left = Math.max(0, total - elapsed)
+  const minute = Math.min(Math.floor(elapsed / 60), Math.max(0, Math.ceil(total / 60) - 1))
+  const station = isEmom ? minute % members.length : null
+
+  useEffect(() => {
+    if (!running) return
+    const id = setInterval(() => setNow(Date.now()), 250)
+    return () => clearInterval(id)
+  }, [running])
+  useEffect(() => {
+    if (!running) return
+    if (left <= 0 && !ended.current) {
+      ended.current = true
+      setRun({ startedAt: null, before: total })
+      beep(3); buzz([60, 100, 60, 100, 60])
+    } else if (isEmom && minute > lastMinute.current) {
+      lastMinute.current = minute
+      beep(1); buzz(40)
+    }
+  }, [left, minute, running])
+
+  const start = () => { beep(0); ended.current = false; setNow(Date.now()); setRun(r => ({ startedAt: Date.now(), before: r.before >= total ? 0 : r.before })); if (run.before >= total) lastMinute.current = 0 }
+  const pause = () => setRun(r => ({ startedAt: null, before: r.before + (Date.now() - r.startedAt) / 1000 }))
+  const reset = () => { setRun({ startedAt: null, before: 0 }); lastMinute.current = 0; ended.current = false }
+  const done = elapsed >= total
+  const canLog = rounds > 0
+  const logged = firstLogged.length > 0
+
+  const weightInput = {
+    width:76, height:40, borderRadius:10, textAlign:'center', outline:'none', flexShrink:0,
+    fontFamily:'var(--font-text)', fontSize:16, fontWeight:600, fontVariantNumeric:'tabular-nums',
+    border:'1px solid var(--c-line-strong)', background:'var(--c-card)', color:'var(--c-text)',
+  }
+  const roundBtn = { width:44, height:44, borderRadius:22, border:'none', background:'var(--c-muted)', color:'var(--c-text)', display:'grid', placeItems:'center' }
+
+  return (
+    <div style={stack(20)}>
+      <div style={{ ...stack(4), alignItems:'center', textAlign:'center' }}>
+        <span className="t-caption" style={{ color:'var(--c-accent-text)', fontWeight:700, letterSpacing:'0.04em' }}>
+          {timedLabel(t).toUpperCase()}
+        </span>
+        <span className="t-num" aria-live="off" style={{ fontFamily:'var(--font-display)', fontSize: dark ? 72 : 56, fontWeight:200, lineHeight:1, fontVariantNumeric:'tabular-nums' }}>
+          {mmss(Math.ceil(left))}
+        </span>
+        <span className="t-footnote" style={{ color:'var(--c-text-2)' }}>
+          {done ? 'Time' : isEmom ? `Minute ${minute + 1} of ${Math.ceil(total / 60)}` : running ? 'Keep moving' : run.before > 0 ? 'Paused' : 'Rotate through until time is up'}
+        </span>
+      </div>
+
+      <div style={{ display:'flex', gap:8 }}>
+        {running
+          ? <Button full variant="secondary" onClick={pause}>Pause</Button>
+          : <Button full variant={done || logged ? 'secondary' : 'primary'} icon={done ? null : 'play'} onClick={start}>{run.before > 0 && !done ? 'Resume' : done ? 'Restart clock' : 'Start clock'}</Button>}
+        {!running && run.before > 0 && !done && <Button variant="quiet" onClick={reset}>Reset</Button>}
+      </div>
+
+      <div style={{ ...stack(0), borderRadius:16, background:'var(--c-card)', padding:'4px 14px' }}>
+        {members.map(({ ex }, n) => (
+          <div key={ex.id || n} style={{ display:'flex', alignItems:'center', gap:12, padding:'12px 0', borderTop: n ? '1px solid var(--c-line)' : 'none',
+            opacity: isEmom && running && station !== n ? 0.45 : 1 }}>
+            <span style={{ flex:1, minWidth:0, ...stack(2) }}>
+              <span className="t-callout" style={{ fontWeight:600 }}>{ex.name}</span>
+              <span className="t-footnote t-num" style={{ color:'var(--c-text-2)', fontWeight:400 }}>
+                {ex.targetReps}{ex.targetRpe ? ` · RPE ${ex.targetRpe}` : ''}{isEmom && running && station === n ? ' · now' : ''}
+              </span>
+            </span>
+            <input type="number" inputMode="decimal" aria-label={`${ex.name} weight, pounds`} placeholder="–"
+              value={weights[n]} onChange={e => { const v = e.target.value; setWeights(w => w.map((x, i) => i === n ? v : x)) }} style={weightInput} />
+            <span className="t-footnote" aria-hidden="true" style={{ color:'var(--c-text-3)', marginLeft:-6 }}>lb</span>
+          </div>
+        ))}
+      </div>
+      {members[0].ex.notes && <p className="t-footnote" style={{ color:'var(--c-text-2)', fontWeight:400, padding:'0 4px' }}>{members[0].ex.notes}</p>}
+
+      <div style={{ ...stack(8), alignItems:'center' }}>
+        <span className="t-footnote" style={{ color:'var(--c-text-2)' }}>{isEmom ? 'Rounds finished' : 'Rounds'}{lastRounds ? ` · last time ${lastRounds}` : ''}</span>
+        <div style={{ display:'flex', alignItems:'center', gap:20 }}>
+          <button className="pressable" aria-label="One round fewer" onClick={() => { setRounds(r => Math.max(0, r - 1)); buzz(6) }} style={roundBtn}><Icon name="minus" size={20} /></button>
+          <span className="t-num" aria-live="polite" style={{ fontFamily:'var(--font-display)', fontSize:44, fontWeight:300, minWidth:56, textAlign:'center' }}>{rounds}</span>
+          <button className="pressable" aria-label="One more round" onClick={() => { setRounds(r => r + 1); buzz(12) }} style={{ ...roundBtn, background: running ? 'var(--c-accent)' : 'var(--c-muted)', color: running ? '#111113' : 'var(--c-text)' }}><Icon name="plus" size={20} /></button>
+        </div>
+        {!isEmom && running && <span className="t-caption" style={{ color:'var(--c-text-3)' }}>Tap + each time you finish a round</span>}
+      </div>
+
+      <Button full icon="check" disabled={!canLog} style={{ height:56 }}
+        onClick={() => { if (running) pause(); onLogBlock(rounds, weights.map(w => parseFloat(w) || 0)) }}>
+        {logged ? `Update block · ${rounds} round${rounds !== 1 ? 's' : ''}` : `Log block · ${rounds} round${rounds !== 1 ? 's' : ''}`}
+      </Button>
+    </div>
+  )
+}
+
 function BigStepper({ label, value, onChange, step, unit, hint, inputMode = 'decimal' }) {
   const n = parseFloat(value)
   const bump = (d) => { const next = Math.max(0, (isNaN(n) ? 0 : n) + d); onChange(fmtNum(next)); buzz(6) }
@@ -821,7 +954,7 @@ function RestRing({ total, left }) {
   )
 }
 
-function GymView({ workout, liveExercises, loggedSets, getLastSession, onLog, onUndo, rpeFor, formatted,
+function GymView({ workout, liveExercises, loggedSets, getLastSession, onLog, onUndo, onSetSets, rpeFor, formatted,
   onExit, onList, onFinish, onSwap, onAdd, onRemove }) {
   const firstOpen = () => {
     const i = liveExercises.findIndex((ex, k) => (loggedSets[k]?.sets.filter(Boolean).length || 0) < (ex.sets || 3))
@@ -1028,6 +1161,26 @@ function GymView({ workout, liveExercises, loggedSets, getLastSession, onLog, on
               {restLeft <= 0 ? 'Start next set' : 'Skip rest'}
             </Button>
           </div>
+        ) : ex?.timed ? (
+          /* A timed block: the whole group on one clock */
+          <div key={`timed-${group[0]}`} className="screen-enter" style={{ flex:1, display:'flex', flexDirection:'column', gap:16, paddingTop:24 }}>
+            {flash && (
+              <span className="pop t-footnote" role="status" style={{ alignSelf:'flex-start', display:'inline-flex', alignItems:'center', gap:6, color:'var(--c-done)', fontWeight:600 }}>
+                <Icon name="check" size={16} strokeWidth={2.4} />{flash}
+              </span>
+            )}
+            <TimedBlock dark members={group.map(k => ({ ex: liveExercises[k], k }))} loggedSets={loggedSets} getLastSession={getLastSession}
+              onLogBlock={(rounds, weights) => {
+                onSetSets(group, rounds, weights)
+                buzz([18, 60, 18])
+                const next = liveExercises.findIndex((e, k) => k > group[group.length - 1] && !exDone(k))
+                if (next >= 0) { setExIdx(next); setFlash(`Block logged · ${rounds} round${rounds !== 1 ? 's' : ''}`) }
+              }} />
+            <div style={{ display:'flex', justifyContent:'space-between', marginTop:'auto' }}>
+              <Button variant="quiet" size="sm" icon="chevronLeft" onClick={() => go(group[0] - safeIdx - 1)} disabled={group[0] === 0}>Previous</Button>
+              <Button variant="quiet" size="sm" iconAfter="chevronRight" onClick={() => go(group[group.length - 1] - safeIdx + 1)} disabled={group[group.length - 1] >= liveExercises.length - 1}>Next exercise</Button>
+            </div>
+          </div>
         ) : ex ? (
           /* The set */
           <div key={`${safeIdx}-${setIdx}`} className="screen-enter" style={{ flex:1, display:'flex', flexDirection:'column', gap:24, paddingTop:28 }}>
@@ -1137,7 +1290,7 @@ function GymView({ workout, liveExercises, loggedSets, getLastSession, onLog, on
                 <button onClick={() => { setRest(null); setEditing(null); setExIdx(k); setListOpen(false) }}
                   style={{ flex:1, minWidth:0, minHeight:56, border:'none', background:'none', textAlign:'left', color:'var(--c-text)', padding:'8px 0', ...stack(2) }}>
                   <span className="t-callout" style={{ fontWeight: k === safeIdx ? 700 : 600 }}>{e.name}</span>
-                  <span className="t-footnote t-num" style={{ fontWeight:400, color: n >= t ? 'var(--c-done)' : 'var(--c-text-2)' }}>{n >= t ? 'Done' : `${n} of ${t} sets`}</span>
+                  <span className="t-footnote t-num" style={{ fontWeight:400, color: n >= t ? 'var(--c-done)' : 'var(--c-text-2)' }}>{n >= t ? (e.timed ? `Done · ${n} rounds` : 'Done') : e.timed ? timedLabel(e.timed) : `${n} of ${t} sets`}</span>
                 </button>
                 <IconButton icon="swap" label={`Swap ${e.name}`} onClick={() => { setListOpen(false); onSwap(k) }} />
                 <IconButton icon="trash" label={`Remove ${e.name}`} onClick={() => { setListOpen(false); onRemove(k) }} />
@@ -1213,6 +1366,18 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
     return prev.exercises.find(e => e.exerciseId === exerciseId || e.name === exerciseName)
   }
 
+  // A timed block: every round counts as one set of each exercise in it
+  const setBlockSets = (idxs, rounds, weights) => {
+    setLoggedSets(prev => {
+      const next = [...prev]
+      idxs.forEach((k, n) => {
+        const reps = toInt(liveExercises[k]?.targetReps, 1)
+        next[k] = { ...next[k], sets: Array.from({ length: rounds }, () => ({ weight: weights[n] || 0, reps })) }
+      })
+      return next
+    })
+  }
+
   const undoSet = (exIdx, setIdx) => {
     setLoggedSets(prev => { const next = [...prev]; const sets = [...next[exIdx].sets]; sets[setIdx] = undefined; next[exIdx] = { ...next[exIdx], sets }; return next })
   }
@@ -1245,7 +1410,7 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
       const targetSets = def?.sets || 3
       const targetReps = toInt(def?.targetReps, 8)   // tolerates "8-12" or "10/side"
       const avgReps = sets.length ? sets.reduce((a, s) => a + (s.reps || 0), 0) / sets.length : 0
-      if (sets.length >= targetSets && myMax > 0) {
+      if (!def?.timed && sets.length >= targetSets && myMax > 0) {
         if (avgReps >= targetReps) nextTargets.push({ name:ex.name, current:myMax, next:myMax + 5 })
         else nextTargets.push({ name:ex.name, current:myMax, next:myMax })
       }
@@ -1301,6 +1466,17 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
         <WarmupSuggestion workout={workout} />
 
         {liveExercises.map((ex, exIdx) => {
+          if (ex.timed) {
+            const grp = supersetGroup(liveExercises, exIdx)
+            if (grp[0] !== exIdx) return null
+            const blockDone = grp.every(k => (loggedSets[k]?.sets.filter(Boolean).length || 0) >= (liveExercises[k].sets || 1))
+            return (
+              <Card key={ex.id || exIdx} tone={blockDone ? 'muted' : 'default'} style={{ padding:'20px 16px' }}>
+                <TimedBlock members={grp.map(k => ({ ex: liveExercises[k], k }))} loggedSets={loggedSets} getLastSession={getLastSession}
+                  onLogBlock={(rounds, weights) => setBlockSets(grp, rounds, weights)} />
+              </Card>
+            )
+          }
           const logged = loggedSets[exIdx] || { sets:[] }
           const lastSess = getLastSession(ex.exerciseId || ex.id, ex.name)
           const targetSets = ex.sets || 3
@@ -1317,7 +1493,7 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
                   <span className="t-title2" style={{ fontSize: isExpanded ? 24 : 19 }}>{ex.name}</span>
                   <span className="t-subhead c-2 t-num">
                     {listLabels[exIdx] && <span style={{ color:'var(--c-accent-text)', fontWeight:600 }}>Superset {listLabels[exIdx]} · </span>}
-                    {targetSets} × {ex.targetReps || 8}{ex.targetWeight ? ` @ ${ex.targetWeight} lb` : ''}{ex.targetRpe ? ` · RPE ${ex.targetRpe}` : ''}
+                    {prescriptionText(ex)}{ex.targetWeight ? ` @ ${ex.targetWeight} lb` : ''}{ex.targetRpe ? ` · RPE ${ex.targetRpe}` : ''}
                     {status && <span style={{ color: allDone ? 'var(--c-done)' : 'var(--c-accent-text)', fontWeight:500 }}> · {status}</span>}
                   </span>
                 </span>
@@ -1375,7 +1551,7 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
 
       {view === 'gym' && !sessionComplete && (
         <GymView workout={workout} liveExercises={liveExercises} loggedSets={loggedSets} getLastSession={getLastSession}
-          onLog={logSet} onUndo={undoSet} rpeFor={anyRpe} formatted={formatted}
+          onLog={logSet} onUndo={undoSet} onSetSets={setBlockSets} rpeFor={anyRpe} formatted={formatted}
           onExit={exit} onList={() => switchView('list')} onFinish={tryFinish}
           onSwap={setSwappingIdx} onAdd={() => setAddingExercise(true)} onRemove={askRemove} />
       )}
