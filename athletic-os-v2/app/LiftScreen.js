@@ -81,12 +81,28 @@ function ExerciseTable({ exercises }) {
   const extra = all.length - main.length
   return (
     <div style={stack(0)}>
-      {main.map(({ ex, tag }, i) => (
-        <div key={i} style={{ display:'flex', justifyContent:'space-between', gap:12, padding:'10px 0', borderTop: i ? '1px solid var(--c-line)' : 'none' }}>
-          <span className="t-subhead">{tag && <span className="t-num" style={{ color:'var(--c-accent-text)', fontWeight:600, marginRight:6 }}>{tag}</span>}{ex.name}</span>
-          <span className="t-subhead c-2 t-num" style={{ flexShrink:0 }}>{prescriptionText(ex)}{ex.targetWeight ? ` @ ${ex.targetWeight}` : ''}</span>
-        </div>
-      ))}
+      {main.map(({ ex, tag }, i) => {
+        // Imported programs can carry free-text prescriptions ("3 rounds: 3 min hard / 2 min easy").
+        // Short ones sit right-aligned; long ones drop under the name so nothing runs off the card.
+        const reps = ex.targetReps || 8
+        const textReps = !ex.timed && typeof reps === 'string' && !/^\s*\d+(\s*\/\s*side)?\s*$/i.test(reps)
+        const base = textReps && (ex.sets || 3) === 1 ? String(reps) : prescriptionText(ex)
+        const rx = base + (ex.targetWeight ? ` @ ${ex.targetWeight}` : '')
+        const stacked = rx.length > 14
+        // Pull trailing unit hints like "(lb per hand)" out of the name into quieter text.
+        const m = (ex.name || '').match(/^(.*?)\s*(\([^)]*\))\s*$/)
+        const name = m ? m[1] : ex.name
+        const hint = m ? m[2] : null
+        return (
+          <div key={i} style={{ display:'flex', flexDirection: stacked ? 'column' : 'row', justifyContent:'space-between', alignItems: stacked ? 'stretch' : 'baseline', gap: stacked ? 2 : 12, padding:'10px 0', borderTop: i ? '1px solid var(--c-line)' : 'none' }}>
+            <span className="t-subhead" style={{ minWidth:0, overflowWrap:'anywhere' }}>
+              {tag && <span className="t-num" style={{ color:'var(--c-accent-text)', fontWeight:600, marginRight:6 }}>{tag}</span>}
+              {name}{hint && <span className="c-2" style={{ fontSize:'0.85em', marginLeft:6 }}>{hint}</span>}
+            </span>
+            <span className="t-subhead c-2 t-num" style={{ flexShrink: stacked ? 1 : 0, minWidth:0, overflowWrap:'anywhere', textAlign: stacked ? 'left' : 'right' }}>{rx}</span>
+          </div>
+        )
+      })}
       {extra > 0 && <div className="t-footnote c-2" style={{ fontWeight:400, paddingTop:8 }}>Plus {extra} athletic add-on{extra !== 1 ? 's' : ''}</div>}
     </div>
   )
@@ -1869,7 +1885,7 @@ function UpNextCard({ nextUp, activeProgram, onSelectProgram }) {
     <Card style={{ padding:'22px 20px 20px', ...stack(16) }}>
       <div>
         <div className="t-footnote c-accent">Up next</div>
-        <div className="t-display" style={{ fontSize:34, marginTop:6 }}>{nextUp.workout.name}</div>
+        <div className="t-display" style={{ fontSize: (nextUp.workout.name || "").length > 28 ? 28 : 34, lineHeight:1.12, marginTop:6, overflowWrap:'anywhere' }}>{nextUp.workout.name}</div>
         <div className="t-subhead c-2" style={{ marginTop:6 }}>{nextUp.phase.name} · {exercises.length} exercise{exercises.length !== 1 ? 's' : ''}</div>
       </div>
       <div style={{ borderTop:'1px solid var(--c-line)', marginBottom:-8 }}>
