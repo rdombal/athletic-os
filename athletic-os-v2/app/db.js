@@ -131,6 +131,7 @@ function normalizeSession(s) {
       sets: (ex.sets || []).filter(Boolean).map(set => ({
         weight: parseFloat(set.weight) || 0,
         reps: parseInt(set.reps) || 0,
+        ...(parseFloat(set.rpe) ? { rpe: parseFloat(set.rpe) } : {}),
       }))
     }))
   }
@@ -162,7 +163,11 @@ export async function getSessions(userId, programId) {
   let query = supabase.from('lift_sessions').select('*').eq('user_id', userId).order('logged_at', { ascending: false })
   if (programId) query = query.eq('program_id', programId)
   const { data, error } = await query
-  if (error) console.error('getSessions error:', error)
+  if (error) {
+    console.error('getSessions error:', error)
+    // Throw: an empty list would read as "no history" and make every lift a first.
+    throw error
+  }
   return (data || []).map(normalizeSession)
 }
 

@@ -9,6 +9,8 @@ import { Sheet, ConfirmSheet } from './ui/Sheet'
 import { ExerciseList } from './ui/Routine'
 import ImportProgram from './ImportProgram'
 import { phaseGroups, phaseLabel, warmupSteps, timedLabel, prescriptionText } from './programImport'
+import { fmtNum, setText, topSet, findRecord, isSameExercise, liftHistory, liftStatus, REP_BAND_LABEL } from './progress.mjs'
+import ExerciseProgress from './ExerciseProgress'
 
 function buildNutritionNudge(profile, workoutType) {
   if (!profile?.goal) return ''
@@ -56,22 +58,22 @@ function SetChips({ sets }) {
     <div style={{ display:'flex', flexWrap:'wrap', gap:6 }}>
       {(sets || []).filter(Boolean).map((s, i) => (
         <span key={i} className="t-footnote t-num" style={{ height:28, padding:'0 10px', borderRadius:14, background:'var(--c-muted)', display:'inline-flex', alignItems:'center' }}>
-          {s.weight} × {s.reps}
+          {s.weight > 0 ? `${fmtNum(s.weight)} × ${s.reps}` : setText(s)}
         </span>
       ))}
     </div>
   )
 }
 
-// trend comes from getBandTrend: '↑' up, '→' holding, '—' not enough data
-function TrendBadge({ trend, diff }) {
-  if (trend === '↑') return (
+// status comes from liftStatus: a new best, level with it, or how far off it is
+function StatusBadge({ status }) {
+  if (!status) return null
+  if (status.kind === 'up') return (
     <span className="t-footnote t-num" style={{ display:'inline-flex', alignItems:'center', gap:4, color:'var(--c-done)', fontWeight:600, flexShrink:0 }}>
-      <Icon name="trendUp" size={16} strokeWidth={2} />{diff > 0 ? `+${diff} lb` : 'Up'}
+      <Icon name="trendUp" size={16} strokeWidth={2} />{status.label}
     </span>
   )
-  if (trend === '→') return <span className="t-footnote c-3" style={{ flexShrink:0 }}>Holding</span>
-  return null
+  return <span className="t-footnote c-2 t-num" style={{ flexShrink:0, fontWeight:400 }}>{status.label}</span>
 }
 
 function ExerciseTable({ exercises }) {
@@ -218,7 +220,7 @@ function SessionComplete({ stats, profile, onDone, onGoEat, saveState = 'saved',
   }, [])
 
   useEffect(() => {
-    const prText = stats.prs.length ? `PRs hit: ${stats.prs.map(p => p.name + ': ' + p.weight + 'lb' + (p.firstEver ? ' (first ever)' : '')).join(', ')}. ` : ''
+    const prText = stats.prs.length ? `PRs hit: ${stats.prs.map(p => `${p.name}: ${setText(p.set)} (${p.note.toLowerCase()})`).join(', ')}. ` : ''
     const prompt = `You are an encouraging coach giving a brief post-workout summary. Keep it warm, real, and concise, like a friend who also trains.
 
 Session: ${stats.workoutName}
@@ -281,12 +283,18 @@ Give 2-3 sentences max. Mention any PRs. Note one small win. No fluff, no exclam
             </div>
             {stats.prs.map((pr, i) => (
               <div key={i} style={{ display:'flex', justifyContent:'space-between', alignItems:'baseline', gap:12 }}>
-                <span className="t-callout" style={{ color:'#F2EDE4' }}>{pr.name}</span>
-                <span className="t-title2 t-num" style={{ color:'#F2EDE4', flexShrink:0 }}>{pr.weight} lb</span>
+                <span style={{ minWidth:0, ...stack(2) }}>
+                  <span className="t-callout" style={{ color:'#F2EDE4' }}>{pr.name}</span>
+                  <span className="t-footnote" style={{ color:'#B8B3A9', fontWeight:400 }}>{pr.note}</span>
+                </span>
+                <span className="t-title2 t-num" style={{ color:'#F2EDE4', flexShrink:0 }}>{setText(pr.set)}</span>
               </div>
             ))}
-            {stats.prs.some(p => p.firstEver) && <p className="t-subhead" style={{ color:'#B8B3A9' }}>First time logging some of these. That's your starting line.</p>}
           </Card>
+        )}
+
+        {stats.firsts.length > 0 && (
+          <p className="t-subhead c-2" style={{ padding:'0 4px' }}>First time logging {stats.firsts.length > 3 ? `${stats.firsts.length} of these lifts` : stats.firsts.join(', ')}. That's your starting line.</p>
         )}
 
         <Section title="Coach's note">
@@ -782,7 +790,6 @@ function writeSessionView(v) { try { localStorage.setItem(VIEW_KEY, v) } catch {
 // Rest set by the program (imported programs carry restSeconds), else heavier sets get longer rest
 const restFor = (ex) => ex?.restSeconds > 0 ? ex.restSeconds : toInt(ex?.targetReps, 8) <= 5 ? 150 : 90
 const fmtClock = (s) => `${Math.floor(s / 60)}:${String(Math.max(0, s) % 60).padStart(2, '0')}`
-const fmtNum = (n) => (n % 1 === 0 ? String(n) : n.toFixed(1))
 const buzz = (p) => { try { navigator.vibrate?.(p) } catch {} }
 
 // Keep the phone awake while lifting, where the browser allows it
@@ -970,7 +977,7 @@ function RestRing({ total, left }) {
   )
 }
 
-function GymView({ workout, liveExercises, loggedSets, getLastSession, onLog, onUndo, onSetSets, rpeFor, formatted,
+function GymView({ workout, liveExercises, loggedSets, getLastSession, getPriorSets, onLog, onUndo, onSetSets, rpeFor, formatted,
   onExit, onList, onFinish, onSwap, onAdd, onRemove }) {
   const firstOpen = () => {
     const i = liveExercises.findIndex((ex, k) => (loggedSets[k]?.sets.filter(Boolean).length || 0) < (ex.sets || 3))
@@ -1060,8 +1067,9 @@ function GymView({ workout, liveExercises, loggedSets, getLastSession, onLog, on
   const log = () => {
     if (!canLog) return
     const data = { weight: parseFloat(weight) || 0, reps: parseInt(reps) || 0, ...(rpeOn && rpe ? { rpe } : {}) }
-    const bestBefore = Math.max(0, ...(lastSess?.sets || []).filter(Boolean).map(s => s.weight || 0), ...logged.filter((s, i) => s && i !== setIdx).map(s => s.weight || 0))
-    const pr = !!lastSess && data.weight > bestBefore
+    // A best beats every earlier set of this lift, today's included. A first-ever lift has nothing to beat.
+    const prior = getPriorSets(ex.exerciseId || ex.id, ex.name)
+    const pr = !!prior?.length && !!findRecord([...prior, ...logged.filter((s, i) => s && i !== setIdx)], [data])
     const wasEdit = editing !== null
     onLog(safeIdx, setIdx, data)
     setEditing(null)
@@ -1161,7 +1169,7 @@ function GymView({ workout, liveExercises, loggedSets, getLastSession, onLog, on
                 <Icon name={rest.pr ? 'trendUp' : 'check'} size={22} strokeWidth={2.4} />
               </span>
               <span className="t-headline">{rest.pr ? 'New best on this lift' : rest.between ? 'Quick switch' : `Set ${rest.logged.setNum} logged`}</span>
-              <span className="t-subhead t-num" style={{ color:'var(--c-text-2)' }}>{rest.logged.name} · {fmtNum(rest.logged.weight)} lb × {rest.logged.reps}</span>
+              <span className="t-subhead t-num" style={{ color:'var(--c-text-2)' }}>{rest.logged.name} · {setText(rest.logged)}</span>
             </div>
             <RestRing total={rest.total} left={restLeft} />
             <div style={{ display:'flex', gap:10 }}>
@@ -1324,7 +1332,7 @@ function GymView({ workout, liveExercises, loggedSets, getLastSession, onLog, on
 
 // ─── Session logger (list view) ───────────────────────────────────────────────
 function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, onFinish, onBack, program }) {
-  const [sessions, setSessions] = useState([])
+  const [allSessions, setAllSessions] = useState(null)   // null until loaded, so nothing is called a best on missing history
   const [loggedSets, setLoggedSets] = useState(
     workout.exercises.map(ex => ({ exerciseId:ex.exerciseId || ex.id, name:ex.name, sets:[] }))
   )
@@ -1365,8 +1373,13 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
   }
 
   useEffect(() => {
-    if (userId) getSessions(userId, programId).then(s => setSessions(s)).catch(() => {})
-  }, [programId])
+    if (userId) getSessions(userId).then(setAllSessions).catch(() => {})
+  }, [userId])
+  // "Last time" and suggested weights stay within this program; personal bests look at everything
+  const sessions = (allSessions || []).filter(s => !programId || (s.program_id ?? s.programId) === programId)
+
+  const getPriorSets = (exerciseId, exerciseName) => allSessions &&
+    allSessions.flatMap(s => s.exercises.filter(e => isSameExercise(e, exerciseId, exerciseName)).flatMap(e => e.sets))
 
   const getLastSession = (exerciseId, exerciseName) => {
     const prev = sessions
@@ -1412,15 +1425,15 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
   }
 
   const buildStats = () => {
-    let totalVolume = 0; let totalSets = 0; const prs = []; const nextTargets = []
+    let totalVolume = 0; let totalSets = 0; const prs = []; const firsts = []; const nextTargets = []
     loggedSets.forEach((ex) => {
       const sets = ex.sets.filter(Boolean)
       sets.forEach(s => { totalVolume += (s.weight || 0) * (s.reps || 0); totalSets++ })
-      const lastEx = getLastSession(ex.exerciseId, ex.name)
       const myMax = sets.reduce((b, s) => Math.max(b, s.weight || 0), 0)
-      const lastMax = lastEx ? lastEx.sets.reduce((b, s) => Math.max(b, s?.weight || 0), 0) : 0
-      const isFirstEver = !lastEx && myMax > 0
-      if (myMax > lastMax && myMax > 0) prs.push({ name:ex.name, weight:myMax, firstEver:isFirstEver })
+      const prior = getPriorSets(ex.exerciseId, ex.name)
+      if (prior && !prior.length && topSet(sets)) firsts.push(ex.name)
+      const record = prior && findRecord(prior, sets)
+      if (record) prs.push({ name:ex.name, ...record })
       // Progressive overload target: if every set hit its reps, suggest +5 lb next time
       const def = liveExercises.find(e => (e.exerciseId || e.id) === ex.exerciseId)
       const targetSets = def?.sets || 3
@@ -1435,7 +1448,7 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
     const m = Math.floor((elapsed % 3600) / 60)
     const s = elapsed % 60
     const duration = h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${s}s` : `${s}s`
-    return { workoutName:workout.name, duration, volume:totalVolume, totalSets, prs, nextTargets, exerciseNames:loggedSets.map(e => e.name) }
+    return { workoutName:workout.name, duration, volume:totalVolume, totalSets, prs, firsts, nextTargets, exerciseNames:loggedSets.map(e => e.name) }
   }
 
   const persist = async () => {
@@ -1566,7 +1579,7 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
       {restActive && view === 'list' && <RestTimer key={restKey} onDismiss={() => setRestActive(false)} />}
 
       {view === 'gym' && !sessionComplete && (
-        <GymView workout={workout} liveExercises={liveExercises} loggedSets={loggedSets} getLastSession={getLastSession}
+        <GymView workout={workout} liveExercises={liveExercises} loggedSets={loggedSets} getLastSession={getLastSession} getPriorSets={getPriorSets}
           onLog={logSet} onUndo={undoSet} onSetSets={setBlockSets} rpeFor={anyRpe} formatted={formatted}
           onExit={exit} onList={() => switchView('list')} onFinish={tryFinish}
           onSwap={setSwappingIdx} onAdd={() => setAddingExercise(true)} onRemove={askRemove} />
@@ -1664,143 +1677,31 @@ function SessionHistory({ userId, program, programId, preloadedSessions, onBack,
   )
 }
 
-// ─── Exercise progress ────────────────────────────────────────────────────────
-function ExerciseProgress({ userId, programId, exerciseName, exerciseId, onBack }) {
-  const [sessions, setSessions] = useState([])
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    getSessions(userId, programId).then(s => {
-      const relevant = s.filter(sess => (sess.exercises || []).some(e => e.exerciseId === exerciseId || e.name === exerciseName))
-        .sort((a, b) => new Date(a.logged_at || a.date) - new Date(b.logged_at || b.date))
-      setSessions(relevant); setLoading(false)
-    }).catch(() => setLoading(false))
-  }, [])
-
-  const getExData = (sess) => (sess.exercises || []).find(e => e.exerciseId === exerciseId || e.name === exerciseName)
-  const getBestSet = (ex) => (ex?.sets || []).filter(Boolean).reduce((best, s) => (s.weight || 0) > (best.weight || 0) ? s : best, { weight:0, reps:0 })
-  const allHistory = sessions.map(s => {
-    const ex = getExData(s); const best = getBestSet(ex)
-    return { date:s.logged_at || s.date, weight:best?.weight, reps:best?.reps, sets:(ex?.sets || []).filter(Boolean), band:getRepBand(best?.reps) }
-  }).filter(h => h.weight > 0)
-  const overallBest = allHistory.reduce((b, s) => (s.weight || 0) > (b.weight || 0) ? s : b, { weight:0, reps:0 })
-  const byBand = {}
-  allHistory.forEach(h => { if (h.band) (byBand[h.band] = byBand[h.band] || []).push(h) })
-  const bandOrder = ['strength', 'moderate', 'volume']
-
-  return (
-    <>
-      <ScreenHeader title={exerciseName} subtitle="Your history on this lift" onBack={onBack} />
-      <div style={{ ...pad, ...stack(28) }}>
-        {loading && <Skeleton lines={5} label="Loading progress" />}
-        {!loading && overallBest.weight > 0 && (
-          <Card tone="inverse" style={stack(6)}>
-            <span className="t-footnote" style={{ color:'var(--c-accent)', textTransform:'uppercase', letterSpacing:'0.06em' }}>All-time best set</span>
-            <span className="t-display t-num" style={{ color:'#F2EDE4' }}>{overallBest.weight} lb</span>
-            <span className="t-subhead" style={{ color:'#B8B3A9' }}>for {overallBest.reps} rep{overallBest.reps !== 1 ? 's' : ''}</span>
-          </Card>
-        )}
-        {bandOrder.filter(b => byBand[b]?.length).map(band => {
-          const bandHistory = byBand[band]
-          const { trend, diff } = getBandTrend(bandHistory.map(h => ({ weight:h.weight, reps:h.reps })), band)
-          return (
-            <section key={band}>
-              <div style={{ display:'flex', justifyContent:'space-between', alignItems:'baseline', padding:'0 4px', marginBottom:12 }}>
-                <h2 className="t-footnote c-2" style={{ fontWeight:600 }}>{REP_BAND_LABEL[band]}</h2>
-                <TrendBadge trend={trend} diff={diff} />
-              </div>
-              <Card style={{ padding:'4px 20px' }}>
-                {bandHistory.slice().reverse().map((h, i) => (
-                  <div key={i} style={{ padding:'12px 0', borderTop: i ? '1px solid var(--c-line)' : 'none', ...stack(8) }}>
-                    <div style={{ display:'flex', justifyContent:'space-between', alignItems:'baseline', gap:12 }}>
-                      <span className="t-callout t-num" style={{ fontWeight:600 }}>{h.weight} lb × {h.reps}</span>
-                      <span className="t-footnote c-2" style={{ fontWeight:400 }}>{new Date(h.date).toLocaleDateString(undefined, { month:'short', day:'numeric' })}</span>
-                    </div>
-                    {h.sets.length > 1 && <SetChips sets={h.sets} />}
-                  </div>
-                ))}
-              </Card>
-            </section>
-          )
-        })}
-        {!loading && allHistory.length === 0 && <EmptyState icon="trendUp" title="Nothing logged yet" body="Log this lift in a session and your progress shows up here." />}
-      </div>
-    </>
-  )
-}
-
-
-// ─── Rep range helpers ────────────────────────────────────────────────────────
-function getRepBand(reps) {
-  if (!reps || reps <= 0) return null
-  if (reps <= 5)  return 'strength'    // 1-5 reps
-  if (reps <= 10) return 'moderate'    // 6-10 reps
-  return 'volume'                       // 11+ reps
-}
-const REP_BAND_LABEL = { strength:'Strength (1–5)', moderate:'Moderate (6–10)', volume:'Volume (11+)' }
-
-// Get dominant band from a history array (most common band in last 3 sessions)
-function getDominantBand(history) {
-  if (!history?.length) return null
-  const recent = history.slice(-3)
-  const counts = {}
-  recent.forEach(h => {
-    const b = getRepBand(h.reps)
-    if (b) counts[b] = (counts[b]||0) + 1
-  })
-  return Object.entries(counts).sort((a,b)=>b[1]-a[1])[0]?.[0] || null
-}
-
-// Filter history to only sessions in the same band, return trend
-function getBandTrend(history, band) {
-  if (!band || !history?.length) return { trend:'—', diff:0, inBand:[] }
-  const inBand = history.filter(h => getRepBand(h.reps) === band)
-  if (inBand.length < 2) return { trend:'—', diff:0, inBand }
-  const last = inBand[inBand.length-1]
-  const prev = inBand[inBand.length-2]
-  const diff = last.weight - prev.weight
-  const trend = diff > 0 ? '↑' : diff < 0 ? '→' : '→' // never show down arrow
-  return { trend, diff, inBand, last, prev }
-}
-
-// ─── Progress summary (home screen) ──────────────────────────────────────────
-
 // ─── Progress summary (Lift home) ─────────────────────────────────────────────
-function bestOf(sets) {
-  return (sets || []).filter(Boolean).reduce((b, s) => (s.weight || 0) > (b.weight || 0) ? s : b, { weight:0, reps:0 })
-}
-
 function ProgressRow({ name, history, onClick, showBand = true, first }) {
-  const band = getDominantBand(history)
-  const { trend, diff, last: bandLast } = getBandTrend(history, band)
-  const last = bandLast || history[history.length - 1]
+  const last = history[history.length - 1]
   return (
     <button onClick={onClick} style={{ ...rowBtn, padding:'12px 0', borderTop: first ? 'none' : '1px solid var(--c-line)' }}>
       <span style={{ flex:1, minWidth:0, ...stack(2) }}>
         <span className="t-callout" style={{ fontWeight:600 }}>{name}</span>
         <span className="t-footnote c-2 t-num" style={{ fontWeight:400 }}>
-          {last ? `${last.weight} lb × ${last.reps}` : 'Not enough sessions yet'}{showBand && band ? ` · ${REP_BAND_LABEL[band]}` : ''}
+          {setText(last.top)}{showBand && last.band ? ` · ${REP_BAND_LABEL[last.band]}` : ''}
         </span>
       </span>
-      <TrendBadge trend={trend} diff={diff} />
+      <StatusBadge status={liftStatus(history)} />
       <Icon name="chevronRight" size={18} style={{ color:'var(--c-text-3)' }} />
     </button>
   )
 }
 
 function ProgressSummary({ sessions, onViewExercise }) {
-  if (!sessions.length) return null
-  const exerciseMap = {}
-  ;[...sessions].sort((a, b) => new Date(a.logged_at || a.date) - new Date(b.logged_at || b.date)).forEach(sess => {
-    (sess.exercises || []).forEach(ex => {
-      if (!ex.name) return
-      const best = bestOf(ex.sets)
-      if (!best.weight) return
-      if (!exerciseMap[ex.name]) exerciseMap[ex.name] = { name:ex.name, exerciseId:ex.exerciseId, history:[] }
-      exerciseMap[ex.name].history.push({ weight:best.weight, reps:best.reps, date:sess.logged_at || sess.date })
-    })
-  })
-  const exercises = Object.values(exerciseMap).filter(e => e.history.length >= 2).sort((a, b) => b.history.length - a.history.length).slice(0, 5)
+  const lifts = new Map()
+  sessions.forEach(sess => (sess.exercises || []).forEach(ex => {
+    const key = ex.name?.trim().toLowerCase()
+    if (key && !lifts.has(key)) lifts.set(key, ex)
+  }))
+  const exercises = [...lifts.values()].map(ex => ({ name:ex.name, exerciseId:ex.exerciseId, history:liftHistory(sessions, null, ex.name) }))
+    .filter(e => e.history.length >= 2).sort((a, b) => b.history.length - a.history.length).slice(0, 5)
   if (!exercises.length) return null
   return (
     <Section title="Your progress">
@@ -1827,18 +1728,9 @@ function sessionBelongsToProgram(session, program) {
 // ─── Program progress (inside program detail), grouped by phase ───────────────
 function ProgramProgress({ program, sessions, onViewExercise }) {
   const programSessions = sessions.filter(s => sessionBelongsToProgram(s, program))
-    .sort((a, b) => new Date(a.logged_at || a.date) - new Date(b.logged_at || b.date))
   if (!programSessions.length) return null
 
-  const historyFor = (ex, list) => {
-    const history = []
-    list.forEach(sess => {
-      const found = (sess.exercises || []).find(e => e.exerciseId === ex.exerciseId || e.name === ex.name)
-      const best = bestOf(found?.sets)
-      if (best.weight) history.push({ weight:best.weight, reps:best.reps, date:sess.logged_at || sess.date })
-    })
-    return history
-  }
+  const historyFor = (ex, list) => liftHistory(list, ex.exerciseId, ex.name)
   const uniqueExercises = (workouts) => {
     const seen = new Set(); const out = []
     workouts.forEach(w => (w.exercises || []).forEach(ex => { if (!seen.has(ex.name)) { seen.add(ex.name); out.push(ex) } }))
@@ -2465,7 +2357,7 @@ export default function LiftScreen({ userId, userProfile, onGoEat, onGoMove, dee
           onViewProgress={(name, id) => { setProgressExercise({ name, id }); setView('progress') }} />
       )}
       {view === 'progress' && progressExercise && (
-        <ExerciseProgress userId={userId} programId={progressExercise.from === 'home' ? undefined : selectedProgram?.id}
+        <ExerciseProgress userId={userId}
           exerciseName={progressExercise.name} exerciseId={progressExercise.id}
           onBack={() => setView(progressExercise.from || 'detail')} />
       )}
