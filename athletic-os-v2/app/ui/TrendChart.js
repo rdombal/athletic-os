@@ -46,7 +46,7 @@ export function TrendChart({ points, unit, label, summary }) {
   return (
     <div>
       <div style={{ minHeight:62 }}>
-        <div className="t-title1">{fmt(cur.value)} <span className="t-subhead c-2">{unit}</span></div>
+        <div className="t-title1">{fmt(cur.value)} <span className="t-subhead c-2" style={{ letterSpacing:0 }}>{unit}</span></div>
         <div className="t-footnote c-2" style={{ fontWeight:400, marginTop:2 }}>
           {picked === null ? summary : shortDate(cur.t, longSpan)}
         </div>

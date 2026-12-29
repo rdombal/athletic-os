@@ -11,6 +11,7 @@ import ImportProgram from './ImportProgram'
 import { phaseGroups, phaseLabel, warmupSteps, timedLabel, prescriptionText } from './programImport'
 import { fmtNum, setText, topSet, findRecord, isSameExercise, liftHistory, liftStatus, REP_BAND_LABEL } from './progress.mjs'
 import ExerciseProgress from './ExerciseProgress'
+import TrainingProgress from './TrainingProgress'
 
 function buildNutritionNudge(profile, workoutType) {
   if (!profile?.goal) return ''
@@ -1694,7 +1695,7 @@ function ProgressRow({ name, history, onClick, showBand = true, first }) {
   )
 }
 
-function ProgressSummary({ sessions, onViewExercise }) {
+function ProgressSummary({ sessions, onViewExercise, onViewAll }) {
   const lifts = new Map()
   sessions.forEach(sess => (sess.exercises || []).forEach(ex => {
     const key = ex.name?.trim().toLowerCase()
@@ -1702,9 +1703,15 @@ function ProgressSummary({ sessions, onViewExercise }) {
   }))
   const exercises = [...lifts.values()].map(ex => ({ name:ex.name, exerciseId:ex.exerciseId, history:liftHistory(sessions, null, ex.name) }))
     .filter(e => e.history.length >= 2).sort((a, b) => b.history.length - a.history.length).slice(0, 5)
-  if (!exercises.length) return null
-  return (
+  if (!sessions.length) return null
+  // Lift rows need two sessions to compare; the overview is useful from the first
+  if (!exercises.length) return (
     <Section title="Your progress">
+      <Row icon="trendUp" title="See your training" subtitle="Sessions a week and sets by muscle group" onClick={onViewAll} />
+    </Section>
+  )
+  return (
+    <Section title="Your progress" action="See all" onAction={onViewAll}>
       <Card style={{ padding:'4px 20px' }}>
         {exercises.map((ex, i) => <ProgressRow key={ex.name} first={i === 0} name={ex.name} history={ex.history} onClick={() => onViewExercise(ex.name, ex.exerciseId)} />)}
       </Card>
@@ -1957,7 +1964,7 @@ const STRUCTURES = [
   { name:'Hybrid Strength + Cardio',  desc:'5 days. Lifting and running together' },
 ]
 
-function WeeklyOverview({ programs, sessions, activeProgramId, onSelectProgram, onOpenProgram, onNewProgram, onImport, onUseTemplate, onViewExercise, onGoMove, loading }) {
+function WeeklyOverview({ programs, sessions, activeProgramId, onSelectProgram, onOpenProgram, onNewProgram, onImport, onUseTemplate, onViewExercise, onViewAllProgress, onGoMove, loading }) {
   const activeProgram = programs.find(p => p.id === activeProgramId) || programs[0]
 
   const getNextWorkout = (program) => {
@@ -2078,7 +2085,7 @@ function WeeklyOverview({ programs, sessions, activeProgramId, onSelectProgram, 
           </Section>
         )}
 
-        <ProgressSummary sessions={sessions} onViewExercise={onViewExercise} />
+        <ProgressSummary sessions={sessions} onViewExercise={onViewExercise} onViewAll={onViewAllProgress} />
 
         <Section title="Programs">
           <div style={stack(10)}>
@@ -2311,6 +2318,7 @@ export default function LiftScreen({ userId, userProfile, onGoEat, onGoMove, dee
       {view === 'home' && (
         <WeeklyOverview programs={programs} sessions={sessions} activeProgramId={activeProgramId} loading={programsLoading}
           onViewExercise={(name, id) => { setProgressExercise({ name, id, from:'home' }); setView('progress') }}
+          onViewAllProgress={() => setView('overview')}
           onGoMove={onGoMove}
           onOpenProgram={openProgram}
           onSelectProgram={(prog, workout, phaseId) => {
@@ -2355,6 +2363,10 @@ export default function LiftScreen({ userId, userProfile, onGoEat, onGoMove, dee
         <SessionHistory userId={userId} program={selectedProgram} preloadedSessions={sessions}
           onBack={() => setView('detail')}
           onViewProgress={(name, id) => { setProgressExercise({ name, id }); setView('progress') }} />
+      )}
+      {view === 'overview' && (
+        <TrainingProgress userId={userId} preloadedSessions={sessions} programs={programs} onBack={() => setView('home')}
+          onViewExercise={(name, id) => { setProgressExercise({ name, id, from:'overview' }); setView('progress') }} />
       )}
       {view === 'progress' && progressExercise && (
         <ExerciseProgress userId={userId}

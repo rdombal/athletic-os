@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { e1rm, findRecord, liftHistory, liftStatus, repBests, metricsFor, niceTicks, setText } from '../app/progress.mjs'
+import { e1rm, findRecord, liftHistory, liftStatus, repBests, metricsFor, niceTicks, setText, hardSets, trainingWeeks, averageWeeks, liftStanding, weekStart } from '../app/progress.mjs'
 
 const S = (weight, reps) => ({ weight, reps })
 const sess = (day, ...sets) => ({ logged_at:`2026-01-${String(day).padStart(2, '0')}T12:00:00Z`, exercises:[{ exerciseId:'x', name:'Bench Press', sets }] })
@@ -27,7 +27,7 @@ test('bodyweight reps count', () => {
   assert.equal(findRecord([S(0, 8)], [S(0, 10)]).note, 'Most reps in a set')
   const h = hist(sess(1, S(0, 8)), sess(3, S(0, 10)))
   assert.equal(h.length, 2)
-  assert.deepEqual(liftStatus(h), { kind:'up', label:'+2 reps' })
+  assert.equal(liftStatus(h).label, '+2 reps')
   assert.deepEqual(metricsFor(h), ['maxReps', 'totalReps'])
   assert.equal(setText(S(0, 1)), '1 rep')
 })
@@ -53,4 +53,34 @@ test('ticks cover the range', () => {
   for (const [a, b] of [[135, 205], [100, 100], [8, 12], [0, 0], [3200, 9100]]) {
     const t = niceTicks(a, b); assert.ok(t[0] <= a && t.at(-1) >= b && t.length <= 6 && new Set(t).size === t.length, `${a}-${b}: ${t}`)
   }
+})
+
+test('hard sets leave out warmups and easy sets, keep bodyweight', () => {
+  assert.equal(hardSets([S(95, 8), S(135, 5), S(185, 5), S(185, 5)]).length, 3)
+  assert.equal(hardSets([S(0, 10), S(25, 5)]).length, 2)
+  assert.equal(hardSets([{ ...S(100, 5), rpe:5 }, { ...S(100, 5), rpe:8 }]).length, 1)
+})
+test('weeks run Monday to Sunday and include empty ones', () => {
+  const now = new Date(2026, 0, 21, 12)   // Wednesday
+  assert.equal(weekStart(new Date(2026, 0, 25, 23)).getDate(), 19)
+  const at = (d, ...sets) => ({ logged_at:new Date(2026, 0, d, 9).toISOString(), exercises:[{ name:'Bench Press', sets }] })
+  const list = [at(5, S(100, 5), S(100, 5)), at(11, S(100, 5)), at(20, S(100, 5)), at(21)]
+  const w = trainingWeeks(list, 4, () => 'Chest', now)
+  assert.deepEqual(w.map(x => x.sessions), [0, 2, 0, 1])
+  assert.equal(w[1].sets.Chest, 3)
+  assert.equal(averageWeeks(w, list).length, 2)          // not the week before training began, nor this one
+  assert.equal(averageWeeks(w, [at(20, S(100, 5))]).length, 1)
+  assert.deepEqual(averageWeeks(w, []), [])
+})
+test('standing: climbing, stalled, steady, and lifts left out', () => {
+  const now = new Date('2026-01-31T12:00:00Z').getTime()
+  const st = (...l) => liftStanding(hist(...l), now)
+  assert.equal(st(sess(1, S(100, 5)), sess(8, S(105, 5)), sess(20, S(110, 5))).kind, 'climbing')
+  const stalled = st(sess(1, S(100, 5)), sess(3, S(110, 5)), sess(10, S(105, 5)), sess(18, S(110, 5)), sess(28, S(105, 5)))
+  assert.equal(stalled.kind, 'stalled'); assert.equal(stalled.since, 3); assert.equal(stalled.set.weight, 110)
+  assert.equal(st(sess(1, S(100, 5)), sess(3, S(110, 5)), sess(28, S(105, 5))).kind, 'steady')
+  // Moving to a new rep range restarts the clock
+  assert.equal(st(sess(1, S(110, 5)), sess(3, S(110, 5)), sess(5, S(105, 5)), sess(25, S(80, 10))).kind, 'steady')
+  assert.equal(st(sess(1, S(100, 5)), sess(3, S(110, 5))), null)
+  assert.equal(liftStanding(hist(sess(1, S(100, 5)), sess(2, S(100, 5)), sess(3, S(110, 5))), now + 60 * 86400000), null)
 })

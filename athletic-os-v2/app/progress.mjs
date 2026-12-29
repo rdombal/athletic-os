@@ -104,7 +104,7 @@ export function liftStatus(history) {
     const label = rec.kind === 'weight' ? `+${fmtNum(rec.gain)} lb`
       : rec.kind === 'reps' ? `+${rec.gain} rep${rec.gain !== 1 ? 's' : ''}`
       : `Est. max +${Math.max(1, Math.round(rec.gain))} lb`
-    return { kind:'up', label }
+    return { kind:'up', label, note:rec.note, set:rec.set }
   }
   const best = topSet(earlier.map(h => h.top))
   if (last.weight === best.weight && last.reps === best.reps) return { kind:'level', label:'Matched your best' }
@@ -152,4 +152,77 @@ export function niceTicks(lo, hi, count = 3) {
   const ticks = []
   for (let v = Math.floor(lo / step) * step; v < hi + step; v += step) ticks.push(Math.round(v))
   return ticks
+}
+
+// ─── Training overview ────────────────────────────────────────────────────────
+const DAY = 86400000
+
+// Monday, local time
+export function weekStart(d) {
+  const x = new Date(d)
+  x.setHours(0, 0, 0, 0)
+  x.setDate(x.getDate() - (x.getDay() + 6) % 7)
+  return x
+}
+
+// Sets that were real work. Warmups are not flagged when logged, so leave out sets
+// under 60% of that session's top weight, and any rated below RPE 6.
+export const WARMUP_SHARE = 0.6
+export function hardSets(sets) {
+  const list = clean(sets)
+  const top = max(list.map(s => s.weight))
+  return list.filter(s => !(s.weight > 0 && s.weight < top * WARMUP_SHARE) && !(s.rpe && s.rpe < 6))
+}
+
+// The last `count` calendar weeks, oldest first, this week last:
+// [{ start, sessions, sets: { Legs: 12, ... } }]. groupOf names a muscle group for an exercise.
+export function trainingWeeks(sessions, count, groupOf, now = new Date()) {
+  const weeks = Array.from({ length:count }, (_, i) => {
+    const start = weekStart(now)
+    start.setDate(start.getDate() - 7 * (count - 1 - i))
+    return { start:start.getTime(), sessions:0, sets:{} }
+  })
+  const byStart = new Map(weeks.map(w => [w.start, w]))
+  ;(sessions || []).forEach(sess => {
+    const w = byStart.get(weekStart(sessionDate(sess)).getTime())
+    if (!w || !(sess.exercises || []).some(e => clean(e.sets).length)) return
+    w.sessions++
+    sess.exercises.forEach(ex => {
+      const n = hardSets(ex.sets).length
+      if (n) { const g = groupOf(ex); w.sets[g] = (w.sets[g] || 0) + n }
+    })
+  })
+  return weeks
+}
+
+// Weeks an average should cover: finished ones, from the first week ever trained.
+// Someone in their first week gets that week.
+export function averageWeeks(weeks, sessions) {
+  if (!sessions?.length) return []
+  const first = weekStart(Math.min(...sessions.map(s => new Date(sessionDate(s)).getTime()))).getTime()
+  const full = weeks.slice(0, -1).filter(w => w.start >= first)
+  return full.length ? full : weeks.slice(-1)
+}
+
+// Where each current lift stands. A best counts within its rep range.
+//   climbing  a new best in the last 3 weeks
+//   stalled   3 or more weeks and 3 or more sessions since the last one
+//   steady    anything else
+// Lifts with under 3 sessions, or not done in 6 weeks, are left out.
+export function liftStanding(history, now = Date.now()) {
+  if (!history || history.length < 3) return null
+  const last = history[history.length - 1]
+  if (now - new Date(last.date) > 42 * DAY) return null
+  // Step back to the last session that broke new ground: a best, or a first in its rep range
+  let i = history.length - 1, status = null
+  for (; i >= 0; i--) {
+    status = liftStatus(history.slice(0, i + 1))
+    if (!status || status.kind === 'up') break
+  }
+  const at = history[i]
+  const recent = now - new Date(at.date) <= 21 * DAY
+  const since = history.length - 1 - i
+  if (status && recent) return { kind:'climbing', label:status.label, note:status.note, set:status.set, date:at.date, since }
+  const best = topSet(history.filter(h => h.band === last.band).map(h => h.top))
+  return { kind: !recent && since >= 3 ? 'stalled' : 'steady', set:best, date:at.date, since }
 }
