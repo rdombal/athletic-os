@@ -17,6 +17,7 @@
 //   • Combined "Sets x Reps" column ("3x10", "4 x 6-8")
 
 import { EXERCISE_LIBRARY } from './exercises'
+import { planOf, planText } from './intervals.mjs'
 
 // ─── Fields ───────────────────────────────────────────────────────────────────
 export const FIELDS = [
@@ -633,6 +634,8 @@ export function timedLabel(t) { return t ? `${TIMED_LABEL[t.format] || 'Timed'} 
 // Shown wherever a program lists an exercise: "AMRAP · 16 min · 15 cal" or "3 × 8"
 export function prescriptionText(ex) {
   if (ex.timed) return `${timedLabel(ex.timed)}${ex.timed.format === 'emom' ? `, ${ex.sets || 1} rounds` : ''} · ${ex.targetReps ?? ''}`
+  const plan = planOf(ex)
+  if (plan) return planText(plan)
   return `${ex.sets || 3} × ${ex.targetReps || 8}`
 }
 

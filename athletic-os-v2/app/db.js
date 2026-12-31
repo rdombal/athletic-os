@@ -132,6 +132,7 @@ function normalizeSession(s) {
         weight: parseFloat(set.weight) || 0,
         reps: parseInt(set.reps) || 0,
         ...(parseFloat(set.rpe) ? { rpe: parseFloat(set.rpe) } : {}),
+        ...(set.secs > 0 ? { secs: set.secs } : {}),   // interval rounds
       }))
     }))
   }

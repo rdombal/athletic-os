@@ -3,6 +3,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { getSessions } from './db'
 import { Button, Card, Chip, ChipRow, Section, Segmented, Skeleton, ScreenHeader, Icon } from './ui'
 import { TrendChart } from './ui/TrendChart'
+import { intervalHistory } from './intervals.mjs'
 import { E1RM_MAX_REPS, METRICS, fmtNum, liftHistory, liftStatus, metricPoints, metricsFor, repBests, setText, topSet } from './progress.mjs'
 
 const DAY = 86400000
@@ -40,6 +41,8 @@ export default function ExerciseProgress({ userId, exerciseName, exerciseId, onB
   useEffect(load, [userId])
 
   const history = useMemo(() => liftHistory(sessions, exerciseId, exerciseName), [sessions, exerciseId, exerciseName])
+  const rounds = useMemo(() => intervalHistory(sessions, exerciseId, exerciseName), [sessions, exerciseId, exerciseName])
+  const count = history.length || rounds.length
   const metrics = metricsFor(history)
   const activeMetric = metrics.includes(metric) ? metric : metrics[0]
 
@@ -60,7 +63,7 @@ export default function ExerciseProgress({ userId, exerciseName, exerciseId, onB
 
   return (
     <>
-      <ScreenHeader title={exerciseName} subtitle={history.length ? `${history.length} session${history.length !== 1 ? 's' : ''} logged` : null} onBack={onBack} />
+      <ScreenHeader title={exerciseName} subtitle={count ? `${count} session${count !== 1 ? 's' : ''} logged` : null} onBack={onBack} />
       <div style={{ padding:'0 var(--edge)', ...stack(28) }}>
         {!sessions && !failed && <Skeleton lines={5} label="Loading progress" />}
         {failed && (
@@ -70,11 +73,28 @@ export default function ExerciseProgress({ userId, exerciseName, exerciseId, onB
             <Button size="md" variant="secondary" onClick={load} style={{ alignSelf:'flex-start' }}>Try again</Button>
           </Card>
         )}
-        {sessions && !failed && !history.length && (
+        {sessions && !failed && !count && (
           <Card style={stack(6)}>
             <h2 className="t-headline">Nothing logged yet</h2>
             <p className="t-subhead c-2">Log this lift in a session and your progress shows up here.</p>
           </Card>
+        )}
+
+        {/* Bike and row intervals: what was done each time. There is no top set to chart. */}
+        {!history.length && rounds.length > 0 && (
+          <Section title="Every session">
+            <Card style={{ padding:'4px 20px' }}>
+              {rounds.map((r, i) => (
+                <div key={r.date + i} style={{ padding:'12px 0', borderTop: i ? '1px solid var(--c-line)' : 'none', ...stack(4) }}>
+                  <div style={{ display:'flex', justifyContent:'space-between', alignItems:'baseline', gap:12 }}>
+                    <span className="t-callout t-num" style={{ fontWeight:600 }}>{r.text}</span>
+                    <span className="t-footnote c-2" style={{ fontWeight:400 }}>{day(r.date)}</span>
+                  </div>
+                  {r.details && <span className="t-footnote c-2 t-num" style={{ fontWeight:400 }}>{r.details}</span>}
+                </div>
+              ))}
+            </Card>
+          </Section>
         )}
 
         {best && (

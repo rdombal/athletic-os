@@ -1,5 +1,6 @@
 // Progress math, kept free of UI so it can be tested on its own (npm test).
 // A "set" is { weight, reps, rpe? }. Weight 0 means bodyweight.
+import { isIntervalEntry } from './intervals.mjs'
 
 export const fmtNum = (n) => (n % 1 === 0 ? String(n) : n.toFixed(1))
 export const setText = (s) => s.weight > 0 ? `${fmtNum(s.weight)} lb × ${s.reps}` : `${s.reps} rep${s.reps !== 1 ? 's' : ''}`
@@ -69,13 +70,13 @@ export function findRecord(before, sets) {
 
 // ─── History of one lift ──────────────────────────────────────────────────────
 // Oldest first, one entry per session that logged it. `record` marks a session
-// that beat everything before it.
+// that beat everything before it. Interval rounds are not lifts: see intervalHistory.
 export function liftHistory(sessions, exerciseId, name) {
   const before = []
   return [...(sessions || [])]
     .sort((a, b) => new Date(sessionDate(a)) - new Date(sessionDate(b)))
     .flatMap(sess => {
-      const sets = clean((sess.exercises || []).filter(e => isSameExercise(e, exerciseId, name)).flatMap(e => e.sets || []))
+      const sets = clean((sess.exercises || []).filter(e => isSameExercise(e, exerciseId, name) && !isIntervalEntry(e)).flatMap(e => e.sets || []))
       if (!sets.length) return []
       const top = topSet(sets)
       const record = findRecord(before, sets)
