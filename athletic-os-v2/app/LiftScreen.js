@@ -12,6 +12,9 @@ import { phaseGroups, phaseLabel, warmupSteps, timedLabel, prescriptionText } fr
 import { fmtNum, setText, topSet, findRecord, isSameExercise, liftHistory, liftStatus, REP_BAND_LABEL } from './progress.mjs'
 import ExerciseProgress from './ExerciseProgress'
 import TrainingProgress from './TrainingProgress'
+import IntervalBlock, { PlanEditor } from './IntervalBlock'
+import { useWakeLock } from './ui/useWakeLock'
+import { entrySummary, intervalHistory, isIntervalEntry, planOf, planText, withPlan } from './intervals.mjs'
 
 function buildNutritionNudge(profile, workoutType) {
   if (!profile?.goal) return ''
@@ -54,6 +57,11 @@ function EmptyState({ icon = 'lift', title, body, children }) {
   )
 }
 
+function IntervalLine({ entry }) {
+  const { text, details } = entrySummary(entry)
+  return <span className="t-footnote c-2 t-num" style={{ fontWeight:400 }}><span style={{ color:'var(--c-text)', fontWeight:600 }}>{text}</span>{details ? ` · ${details}` : ''}</span>
+}
+
 function SetChips({ sets }) {
   return (
     <div style={{ display:'flex', flexWrap:'wrap', gap:6 }}>
@@ -88,7 +96,7 @@ function ExerciseTable({ exercises }) {
         // Imported programs can carry free-text prescriptions ("3 rounds: 3 min hard / 2 min easy").
         // Short ones sit right-aligned; long ones drop under the name so nothing runs off the card.
         const reps = ex.targetReps || 8
-        const textReps = !ex.timed && typeof reps === 'string' && !/^\s*\d+(\s*\/\s*side)?\s*$/i.test(reps)
+        const textReps = !ex.timed && !planOf(ex) && typeof reps === 'string' && !/^\s*\d+(\s*\/\s*side)?\s*$/i.test(reps)
         const base = textReps && (ex.sets || 3) === 1 ? String(reps) : prescriptionText(ex)
         const rx = base + (ex.targetWeight ? ` @ ${ex.targetWeight}` : '')
         const stacked = rx.length > 14
@@ -228,6 +236,7 @@ Session: ${stats.workoutName}
 Duration: ${stats.duration}
 Total volume: ${stats.volume.toLocaleString()} lbs
 Exercises: ${stats.exerciseNames.join(', ')}
+${stats.intervals.map(v => `Intervals, ${v.name}: ${v.text} hard${v.details ? ` (${v.details})` : ''}`).join('\n')}
 ${prText}
 
 Give 2-3 sentences max. Mention any PRs. Note one small win. No fluff, no exclamation marks, no em dashes. Be real.`
@@ -294,6 +303,18 @@ Give 2-3 sentences max. Mention any PRs. Note one small win. No fluff, no exclam
           </Card>
         )}
 
+        {stats.intervals.length > 0 && (
+          <Card style={stack(12)}>
+            {stats.intervals.map((v, i) => (
+              <div key={i} style={stack(2)}>
+                <span className="t-subhead c-2">{v.name}</span>
+                <span className="t-title2 t-num">{v.text}</span>
+                {v.details && <span className="t-footnote c-2 t-num" style={{ fontWeight:400 }}>{v.details}</span>}
+              </div>
+            ))}
+          </Card>
+        )}
+
         {stats.firsts.length > 0 && (
           <p className="t-subhead c-2" style={{ padding:'0 4px' }}>First time logging {stats.firsts.length > 3 ? `${stats.firsts.length} of these lifts` : stats.firsts.join(', ')}. That's your starting line.</p>
         )}
@@ -355,6 +376,7 @@ Give 2-3 sentences max. Mention any PRs. Note one small win. No fluff, no exclam
 function ExerciseEditor({ exercise, onChange, onRemove }) {
   const sets = toInt(exercise.sets, 3)
   const reps = toInt(exercise.targetReps, 8)
+  const plan = planOf(exercise)
   return (
     <Card style={{ padding:'16px 16px 18px', ...stack(16) }}>
       <div style={{ display:'flex', alignItems:'flex-start', gap:8 }}>
@@ -364,6 +386,7 @@ function ExerciseEditor({ exercise, onChange, onRemove }) {
         </div>
         <IconButton icon="trash" size={20} label={`Remove ${exercise.name}`} onClick={onRemove} style={{ margin:'-10px -10px 0 0' }} />
       </div>
+      {plan ? <PlanEditor plan={plan} onChange={p => onChange({ ...exercise, interval:p })} /> : (<>
       <div style={{ display:'grid', gridTemplateColumns:'repeat(2, minmax(0,1fr))', gap:12 }}>
         <Field label="Sets"><NumberStepper label="Sets" value={sets} min={1} max={10} onChange={v => onChange({ ...exercise, sets:v })} /></Field>
         <Field label="Target reps"><NumberStepper label="Target reps" value={reps} min={1} max={100} onChange={v => onChange({ ...exercise, targetReps:v })} /></Field>
@@ -383,6 +406,7 @@ function ExerciseEditor({ exercise, onChange, onRemove }) {
           ))}
         </ChipRow>
       </Field>
+      </>)}
       <Field label="Coach note (optional)" htmlFor={`note-${exercise.id}`}>
         <TextInput id={`note-${exercise.id}`} value={exercise.notes || ''} onChange={v => onChange({ ...exercise, notes:v })} placeholder="Pause at the bottom, control the lowering" />
       </Field>
@@ -444,7 +468,7 @@ function SupersetLink({ linked, rest, onLink, onUnlink, onRest }) {
 
 function WorkoutBuilder({ workout, onChange, onBack }) {
   const [showPicker, setShowPicker] = useState(false)
-  const addExercise = (ex) => { onChange({ ...workout, exercises:[...workout.exercises, { id:uid(), exerciseId:ex.id, name:ex.name, group:ex.group, sets:3, targetReps:8 }] }); setShowPicker(false) }
+  const addExercise = (ex) => { onChange({ ...workout, exercises:[...workout.exercises, withPlan({ id:uid(), exerciseId:ex.id, name:ex.name, group:ex.group, sets:3, targetReps:8 }, true)] }); setShowPicker(false) }
   const updateExercise = (idx, updated) => { const e = [...workout.exercises]; e[idx] = updated; onChange({ ...workout, exercises:e }) }
   const removeExercise = (idx) => { onChange({ ...workout, exercises:normalizeSupersets(workout.exercises.filter((_, i) => i !== idx)) }) }
   const linkNext = (idx) => {
@@ -793,19 +817,6 @@ const restFor = (ex) => ex?.restSeconds > 0 ? ex.restSeconds : toInt(ex?.targetR
 const fmtClock = (s) => `${Math.floor(s / 60)}:${String(Math.max(0, s) % 60).padStart(2, '0')}`
 const buzz = (p) => { try { navigator.vibrate?.(p) } catch {} }
 
-// Keep the phone awake while lifting, where the browser allows it
-function useWakeLock(on) {
-  useEffect(() => {
-    if (!on || typeof navigator === 'undefined' || !navigator.wakeLock) return
-    let lock = null, cancelled = false
-    const get = () => navigator.wakeLock.request('screen').then(l => { if (cancelled) l.release(); else lock = l }).catch(() => {})
-    get()
-    const onVis = () => { if (document.visibilityState === 'visible') get() }
-    document.addEventListener('visibilitychange', onVis)
-    return () => { cancelled = true; document.removeEventListener('visibilitychange', onVis); lock?.release?.().catch?.(() => {}) }
-  }, [on])
-}
-
 // ─── Timed block (AMRAP / EMOM / density) ─────────────────────────────────────
 // A group of exercises done against one clock. Rounds are counted while it runs; logging
 // the block records each round as one set of every exercise, so history and progress
@@ -978,7 +989,7 @@ function RestRing({ total, left }) {
   )
 }
 
-function GymView({ workout, liveExercises, loggedSets, getLastSession, getPriorSets, onLog, onUndo, onSetSets, rpeFor, formatted,
+function GymView({ workout, liveExercises, loggedSets, getLastSession, getPriorSets, onLog, onUndo, onSetSets, onSetIntervals, rpeFor, formatted,
   onExit, onList, onFinish, onSwap, onAdd, onRemove }) {
   const firstOpen = () => {
     const i = liveExercises.findIndex((ex, k) => (loggedSets[k]?.sets.filter(Boolean).length || 0) < (ex.sets || 3))
@@ -1111,6 +1122,7 @@ function GymView({ workout, liveExercises, loggedSets, getLastSession, getPriorS
     const n = liveExercises[rest.nextIdx]; if (!n) return null
     const c = loggedSets[rest.nextIdx]?.sets.filter(Boolean).length || 0
     const tag = labels[rest.nextIdx] ? `${labels[rest.nextIdx]} · ` : ''
+    if (n.interval) return { name: n.name, label: planText(n.interval) }
     return { name: n.name, label: `${rest.between ? 'Superset · ' : ''}${tag}Set ${c + 1} of ${n.sets || 3}` }
   })()
 
@@ -1204,6 +1216,20 @@ function GymView({ workout, liveExercises, loggedSets, getLastSession, getPriorS
             <div style={{ display:'flex', justifyContent:'space-between', marginTop:'auto' }}>
               <Button variant="quiet" size="sm" icon="chevronLeft" onClick={() => go(group[0] - safeIdx - 1)} disabled={group[0] === 0}>Previous</Button>
               <Button variant="quiet" size="sm" iconAfter="chevronRight" onClick={() => go(group[group.length - 1] - safeIdx + 1)} disabled={group[group.length - 1] >= liveExercises.length - 1}>Next exercise</Button>
+            </div>
+          </div>
+        ) : ex?.interval ? (
+          /* Bike / row intervals: plan here, then a full-screen timer */
+          <div key={`interval-${ex.id}`} className="screen-enter" style={{ flex:1, display:'flex', flexDirection:'column', gap:20, paddingTop:28 }}>
+            <IntervalBlock ex={ex} entry={loggedSets[safeIdx]} last={lastSess}
+              onLog={(sets, interval) => {
+                onSetIntervals(safeIdx, sets, interval)
+                const next = liveExercises.findIndex((e, k) => k > safeIdx && !exDone(k))
+                if (next >= 0) { setExIdx(next); setFlash(`Intervals saved · ${sets.length} round${sets.length !== 1 ? 's' : ''}`) }
+              }} />
+            <div style={{ display:'flex', justifyContent:'space-between', marginTop:'auto' }}>
+              <Button variant="quiet" size="sm" icon="chevronLeft" onClick={() => go(-1)} disabled={safeIdx === 0}>Previous</Button>
+              <Button variant="quiet" size="sm" iconAfter="chevronRight" onClick={() => go(1)} disabled={safeIdx >= liveExercises.length - 1}>Next exercise</Button>
             </div>
           </div>
         ) : ex ? (
@@ -1315,7 +1341,7 @@ function GymView({ workout, liveExercises, loggedSets, getLastSession, getPriorS
                 <button onClick={() => { setRest(null); setEditing(null); setExIdx(k); setListOpen(false) }}
                   style={{ flex:1, minWidth:0, minHeight:56, border:'none', background:'none', textAlign:'left', color:'var(--c-text)', padding:'8px 0', ...stack(2) }}>
                   <span className="t-callout" style={{ fontWeight: k === safeIdx ? 700 : 600 }}>{e.name}</span>
-                  <span className="t-footnote t-num" style={{ fontWeight:400, color: n >= t ? 'var(--c-done)' : 'var(--c-text-2)' }}>{n >= t ? (e.timed ? `Done · ${n} rounds` : 'Done') : e.timed ? timedLabel(e.timed) : `${n} of ${t} sets`}</span>
+                  <span className="t-footnote t-num" style={{ fontWeight:400, color: n >= t ? 'var(--c-done)' : 'var(--c-text-2)' }}>{n >= t ? (e.timed || e.interval ? `Done · ${n} round${n !== 1 ? 's' : ''}` : 'Done') : e.timed ? timedLabel(e.timed) : e.interval ? planText(e.interval) : `${n} of ${t} sets`}</span>
                 </button>
                 <IconButton icon="swap" label={`Swap ${e.name}`} onClick={() => { setListOpen(false); onSwap(k) }} />
                 <IconButton icon="trash" label={`Remove ${e.name}`} onClick={() => { setListOpen(false); onRemove(k) }} />
@@ -1337,7 +1363,7 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
   const [loggedSets, setLoggedSets] = useState(
     workout.exercises.map(ex => ({ exerciseId:ex.exerciseId || ex.id, name:ex.name, sets:[] }))
   )
-  const [liveExercises, setLiveExercises] = useState(workout.exercises)
+  const [liveExercises, setLiveExercises] = useState(() => workout.exercises.map(ex => withPlan(ex)))
   const [expandedEx, setExpandedEx] = useState(0)
   const [swappingIdx, setSwappingIdx] = useState(null)
   const [addingExercise, setAddingExercise] = useState(false)
@@ -1354,14 +1380,15 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
   const { elapsed, formatted } = useStopwatch()
 
   const addExerciseLive = (ex) => {
-    const newEx = { id:uid(), exerciseId:ex.id, name:ex.name, group:ex.group, sets:3, targetReps:8 }
+    const newEx = withPlan({ id:uid(), exerciseId:ex.id, name:ex.name, group:ex.group, sets:3, targetReps:8 }, true)
     setLiveExercises(prev => [...prev, newEx])
     setLoggedSets(prev => [...prev, { exerciseId:ex.id, name:ex.name, sets:[] }])
     setAddingExercise(false)
     setExpandedEx(liveExercises.length)
   }
   const swapExerciseLive = (idx, ex) => {
-    const newEx = { ...liveExercises[idx], id:uid(), exerciseId:ex.id, name:ex.name, group:ex.group }
+    const { interval, ...old } = liveExercises[idx]
+    const newEx = withPlan({ ...old, ...(interval ? { sets:3, targetReps:8, restSeconds:undefined, notes:'' } : {}), id:uid(), exerciseId:ex.id, name:ex.name, group:ex.group }, !old.timed)
     setLiveExercises(prev => { const next = [...prev]; next[idx] = newEx; return next })
     setLoggedSets(prev => { const next = [...prev]; next[idx] = { exerciseId:ex.id, name:ex.name, sets:[] }; return next })
     setSwappingIdx(null)
@@ -1380,7 +1407,7 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
   const sessions = (allSessions || []).filter(s => !programId || (s.program_id ?? s.programId) === programId)
 
   const getPriorSets = (exerciseId, exerciseName) => allSessions &&
-    allSessions.flatMap(s => s.exercises.filter(e => isSameExercise(e, exerciseId, exerciseName)).flatMap(e => e.sets))
+    allSessions.flatMap(s => s.exercises.filter(e => isSameExercise(e, exerciseId, exerciseName) && !isIntervalEntry(e)).flatMap(e => e.sets))
 
   const getLastSession = (exerciseId, exerciseName) => {
     const prev = sessions
@@ -1408,6 +1435,12 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
     })
   }
 
+  // Intervals: one set per round, with the easy time, machine and effort beside them
+  const setIntervalRounds = (k, sets, interval) => {
+    setLoggedSets(prev => prev.map((e, i) => i === k ? { ...e, sets, interval } : e))
+    if (k < liveExercises.length - 1) setExpandedEx(k + 1)
+  }
+
   const undoSet = (exIdx, setIdx) => {
     setLoggedSets(prev => { const next = [...prev]; const sets = [...next[exIdx].sets]; sets[setIdx] = undefined; next[exIdx] = { ...next[exIdx], sets }; return next })
   }
@@ -1430,6 +1463,7 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
     loggedSets.forEach((ex) => {
       const sets = ex.sets.filter(Boolean)
       sets.forEach(s => { totalVolume += (s.weight || 0) * (s.reps || 0); totalSets++ })
+      if (isIntervalEntry(ex)) return   // rounds, not lifts: no bests or weight targets
       const myMax = sets.reduce((b, s) => Math.max(b, s.weight || 0), 0)
       const prior = getPriorSets(ex.exerciseId, ex.name)
       if (prior && !prior.length && topSet(sets)) firsts.push(ex.name)
@@ -1449,7 +1483,8 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
     const m = Math.floor((elapsed % 3600) / 60)
     const s = elapsed % 60
     const duration = h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${s}s` : `${s}s`
-    return { workoutName:workout.name, duration, volume:totalVolume, totalSets, prs, firsts, nextTargets, exerciseNames:loggedSets.map(e => e.name) }
+    return { workoutName:workout.name, duration, volume:totalVolume, totalSets, prs, firsts, nextTargets, exerciseNames:loggedSets.map(e => e.name),
+      intervals:loggedSets.filter(e => isIntervalEntry(e) && e.sets.some(Boolean)).map(e => { const { text, details } = entrySummary(e); return { name:e.name, text, details } }) }
   }
 
   const persist = async () => {
@@ -1507,6 +1542,16 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
               </Card>
             )
           }
+          if (ex.interval) return (
+            <Card key={ex.id || exIdx} style={{ padding:'20px 16px 12px' }}>
+              <IntervalBlock onCard ex={ex} entry={loggedSets[exIdx]} last={getLastSession(ex.exerciseId || ex.id, ex.name)}
+                onLog={(sets, interval) => setIntervalRounds(exIdx, sets, interval)} />
+              <div style={{ display:'flex', gap:4, marginTop:8, marginLeft:-8 }}>
+                <Button variant="quiet" size="sm" icon="swap" onClick={() => setSwappingIdx(exIdx)}>Swap</Button>
+                <Button variant="quiet" size="sm" icon="trash" onClick={() => askRemove(exIdx)}>Remove</Button>
+              </div>
+            </Card>
+          )
           const logged = loggedSets[exIdx] || { sets:[] }
           const lastSess = getLastSession(ex.exerciseId || ex.id, ex.name)
           const targetSets = ex.sets || 3
@@ -1581,7 +1626,7 @@ function SessionLogger({ workout, programId, phaseId, userId, profile, onGoEat, 
 
       {view === 'gym' && !sessionComplete && (
         <GymView workout={workout} liveExercises={liveExercises} loggedSets={loggedSets} getLastSession={getLastSession} getPriorSets={getPriorSets}
-          onLog={logSet} onUndo={undoSet} onSetSets={setBlockSets} rpeFor={anyRpe} formatted={formatted}
+          onLog={logSet} onUndo={undoSet} onSetSets={setBlockSets} onSetIntervals={setIntervalRounds} rpeFor={anyRpe} formatted={formatted}
           onExit={exit} onList={() => switchView('list')} onFinish={tryFinish}
           onSwap={setSwappingIdx} onAdd={() => setAddingExercise(true)} onRemove={askRemove} />
       )}
@@ -1665,7 +1710,7 @@ function SessionHistory({ userId, program, programId, preloadedSessions, onBack,
                             {ex.name}<Icon name="chevronRight" size={14} strokeWidth={2} />
                           </button>
                         : <span className="t-subhead" style={{ fontWeight:600 }}>{ex.name}</span>}
-                      <SetChips sets={ex.sets} />
+                      {isIntervalEntry(ex) ? <IntervalLine entry={ex} /> : <SetChips sets={ex.sets} />}
                     </div>
                   ))}
                 </div>
@@ -1690,6 +1735,19 @@ function ProgressRow({ name, history, onClick, showBand = true, first }) {
         </span>
       </span>
       <StatusBadge status={liftStatus(history)} />
+      <Icon name="chevronRight" size={18} style={{ color:'var(--c-text-3)' }} />
+    </button>
+  )
+}
+
+// Intervals have rounds and times, not a top set to compare
+function IntervalRow({ name, rounds, onClick, first }) {
+  return (
+    <button onClick={onClick} style={{ ...rowBtn, padding:'12px 0', borderTop: first ? 'none' : '1px solid var(--c-line)' }}>
+      <span style={{ flex:1, minWidth:0, ...stack(2) }}>
+        <span className="t-callout" style={{ fontWeight:600 }}>{name}</span>
+        <IntervalLine entry={rounds[0].entry} />
+      </span>
       <Icon name="chevronRight" size={18} style={{ color:'var(--c-text-3)' }} />
     </button>
   )
@@ -1737,7 +1795,7 @@ function ProgramProgress({ program, sessions, onViewExercise }) {
   const programSessions = sessions.filter(s => sessionBelongsToProgram(s, program))
   if (!programSessions.length) return null
 
-  const historyFor = (ex, list) => liftHistory(list, ex.exerciseId, ex.name)
+  const withHistory = (ex, list) => ({ ...ex, history:liftHistory(list, ex.exerciseId, ex.name), rounds:intervalHistory(list, ex.exerciseId, ex.name) })
   const uniqueExercises = (workouts) => {
     const seen = new Set(); const out = []
     workouts.forEach(w => (w.exercises || []).forEach(ex => { if (!seen.has(ex.name)) { seen.add(ex.name); out.push(ex) } }))
@@ -1749,17 +1807,19 @@ function ProgramProgress({ program, sessions, onViewExercise }) {
     const groupWorkouts = g.phases.flatMap(ph => ph.workouts)
     const ids = new Set(groupWorkouts.map(w => w.id))
     const phaseSessions = programSessions.filter(s => ids.has(s.workoutId || s.workout_id))
-    const exerciseData = uniqueExercises(groupWorkouts).map(ex => ({ ...ex, history:historyFor(ex, phaseSessions) })).filter(e => e.history.length > 0)
+    const exerciseData = uniqueExercises(groupWorkouts).map(ex => withHistory(ex, phaseSessions)).filter(e => e.history.length || e.rounds.length)
     return { phase:{ id:g.key, name:g.name }, exerciseData }
   }).filter(p => p.exerciseData.length > 0)
 
   // Older sessions without a workout id: one flat list
   const flat = phaseProgress.length ? [] :
-    uniqueExercises(program.phases.flatMap(ph => ph.workouts)).map(ex => ({ ...ex, history:historyFor(ex, programSessions) })).filter(e => e.history.length > 0)
+    uniqueExercises(program.phases.flatMap(ph => ph.workouts)).map(ex => withHistory(ex, programSessions)).filter(e => e.history.length || e.rounds.length)
 
   const card = (list, showBand) => (
     <Card style={{ padding:'4px 20px' }}>
-      {list.map((ex, i) => <ProgressRow key={ex.name} first={i === 0} name={ex.name} history={ex.history} showBand={showBand} onClick={() => onViewExercise(ex.name, ex.exerciseId || ex.id)} />)}
+      {list.map((ex, i) => !ex.history.length
+        ? <IntervalRow key={ex.name} first={i === 0} name={ex.name} rounds={ex.rounds} onClick={() => onViewExercise(ex.name, ex.exerciseId || ex.id)} />
+        : <ProgressRow key={ex.name} first={i === 0} name={ex.name} history={ex.history} showBand={showBand} onClick={() => onViewExercise(ex.name, ex.exerciseId || ex.id)} />)}
     </Card>
   )
   return (

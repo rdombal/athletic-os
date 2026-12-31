@@ -85,6 +85,16 @@
   color-scheme: dark;
 }
 
+/* Hard interval: the whole screen turns gold so it reads from the corner of an eye */
+.theme-hard {
+  --c-bg:          #C8922A;
+  --c-text:        #111113;
+  --c-text-2:      #2E230C;   /* 5.6:1 on gold */
+  --c-muted:       rgba(17,17,19,0.14);
+  --c-line-strong: rgba(17,17,19,0.24);
+  --c-accent:      #111113;   /* focus ring */
+}
+
 /* ════════════════════════════════════════════════════════════════
    Legacy variable names, mapped onto the new roles.
    Screens not yet rebuilt still use these; they go away as each
